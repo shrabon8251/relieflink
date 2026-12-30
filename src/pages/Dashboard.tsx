@@ -157,12 +157,12 @@ export default function Dashboard() {
 
       {/* Filters */}
       <div className="mt-6 flex flex-wrap gap-3 rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
-        <label className="block">
+        <label className="block min-w-0 max-w-full">
           <span className="text-xs font-semibold text-stone-600">Category</span>
           <select
             value={category}
             onChange={(e) => setCategory(e.target.value as 'all' | NeedCategory)}
-            className="mt-1 rounded-lg border border-stone-300 px-3 py-2 text-sm"
+            className="mt-1 w-full max-w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
           >
             <option value="all">All categories</option>
             <option value="food">Food</option>
@@ -173,12 +173,12 @@ export default function Dashboard() {
             <option value="clothes">Clothes</option>
           </select>
         </label>
-        <label className="block">
+        <label className="block min-w-0 max-w-full">
           <span className="text-xs font-semibold text-stone-600">Status</span>
           <select
             value={status}
             onChange={(e) => setStatus(e.target.value as 'all' | NeedStatus)}
-            className="mt-1 rounded-lg border border-stone-300 px-3 py-2 text-sm"
+            className="mt-1 w-full max-w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
           >
             <option value="all">All statuses</option>
             <option value="open">Open</option>
@@ -188,12 +188,12 @@ export default function Dashboard() {
             <option value="closed">Closed</option>
           </select>
         </label>
-        <label className="block">
+        <label className="block min-w-0 max-w-full">
           <span className="text-xs font-semibold text-stone-600">Urgency</span>
           <select
             value={urgency}
             onChange={(e) => setUrgency(e.target.value as 'all' | Urgency)}
-            className="mt-1 rounded-lg border border-stone-300 px-3 py-2 text-sm"
+            className="mt-1 w-full max-w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
           >
             <option value="all">All urgencies</option>
             <option value="urgent">Urgent</option>
@@ -201,12 +201,12 @@ export default function Dashboard() {
             <option value="normal">Normal</option>
           </select>
         </label>
-        <label className="block">
+        <label className="block min-w-0 max-w-full">
           <span className="text-xs font-semibold text-stone-600">Area</span>
           <select
             value={areaId}
             onChange={(e) => setAreaId(e.target.value)}
-            className="mt-1 rounded-lg border border-stone-300 px-3 py-2 text-sm"
+            className="mt-1 w-full max-w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
           >
             <option value="all">All areas</option>
             {areas.map((a) => (
