@@ -60,6 +60,37 @@ export default function Admin() {
   );
 
   const handleClose = async (need: Need) => {
+    // Closing a need that still has unmet demand, or delivered-but-unverified
+    // offers, silently bypasses both: the remaining demand leaves the open
+    // board, and the delivered items can no longer be community-verified
+    // while the need is closed (confirmation needs status 'delivered' —
+    // BUG-V20). So ask first and spell out what closing gives up. This is
+    // a safeguard, not a block — admins legitimately close duplicates or
+    // needs resolved outside the platform, and a fully verified need or a
+    // need with no offers at all needs no extra warning.
+    if (need.status !== 'closed') {
+      const needOffers = need.offers ?? [];
+      const remaining =
+        need.quantity - needOffers.reduce((s, o) => s + o.quantity, 0);
+      const deliveredQty = needOffers
+        .filter((o) => o.status === 'delivered')
+        .reduce((s, o) => s + o.quantity, 0);
+      if (needOffers.length > 0 && (remaining > 0 || (deliveredQty > 0 && !need.verified))) {
+        const reasons: string[] = [];
+        if (remaining > 0) {
+          reasons.push(`${remaining.toLocaleString()} ${need.unit} still needed`);
+        }
+        if (deliveredQty > 0 && !need.verified) {
+          reasons.push(
+            `${deliveredQty.toLocaleString()} delivered ${need.unit} not yet community-verified`,
+          );
+        }
+        const ok = window.confirm(
+          `Close "${need.item}"? ${reasons.join('; ')}. Closing hides the remaining demand from the board, and delivered items cannot be verified while the need is closed. You can reopen it later.`,
+        );
+        if (!ok) return;
+      }
+    }
     setBusyId(need.id);
     try {
       await updateNeedStatus(need.id, need.status === 'closed' ? 'open' : 'closed');

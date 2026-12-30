@@ -47,6 +47,19 @@ function RequireCommunity({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+// The auth pages are guest-only (BUG-V23): a signed-in user who opens
+// /login or /register used to see the form under the logged-in navbar,
+// and could accidentally start a new account/session flow. Send them to
+// the dashboard instead, the same way the other guards redirect.
+function RequireGuest({ children }: { children: ReactNode }) {
+  const { profile, loading } = useAuth();
+  if (loading) {
+    return <p className="mx-auto max-w-6xl px-4 py-12 text-sm text-stone-500">Loading…</p>;
+  }
+  if (profile) return <Navigate to="/dashboard" replace />;
+  return <>{children}</>;
+}
+
 export default function App() {
   return (
     <AuthProvider>
@@ -56,8 +69,22 @@ export default function App() {
           <main className="flex-1">
             <Routes>
               <Route path="/" element={<Landing />} />
-              <Route path="/login" element={<Login />} />
-              <Route path="/register" element={<Register />} />
+              <Route
+                path="/login"
+                element={
+                  <RequireGuest>
+                    <Login />
+                  </RequireGuest>
+                }
+              />
+              <Route
+                path="/register"
+                element={
+                  <RequireGuest>
+                    <Register />
+                  </RequireGuest>
+                }
+              />
               <Route path="/docs" element={<Docs />} />
               <Route
                 path="/dashboard"
