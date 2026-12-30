@@ -78,6 +78,47 @@ $$;
 
 grant execute on function public.is_admin() to anon, authenticated;
 
+-- Signup with email confirmation ON returns no session, so the app
+-- cannot insert the profile row itself: anon has no privileges on
+-- profiles, and the insert fails with "permission denied for table
+-- profiles". This trigger builds the profile row when the auth user
+-- is created, from the metadata the signup form sends (name, role,
+-- district, org_name). The app's own insert is an upsert that ignores
+-- duplicates, so it stays harmless when the trigger already made the row.
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.profiles (id, email, name, role, org_name, phone, district)
+  values (
+    new.id,
+    new.email,
+    coalesce(new.raw_user_meta_data ->> 'name', split_part(new.email, '@', 1)),
+    case
+      -- Signup can never create an admin: 'admin' is deliberately not in
+      -- this list (the "create own profile" RLS policy enforces the same
+      -- rule for direct inserts). Admin accounts are made by the team.
+      when (new.raw_user_meta_data ->> 'role') in ('community', 'ngo', 'donor')
+        then new.raw_user_meta_data ->> 'role'
+      else 'community'
+    end,
+    new.raw_user_meta_data ->> 'org_name',
+    new.raw_user_meta_data ->> 'phone',
+    new.raw_user_meta_data ->> 'district'
+  )
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_user();
+
 -- Public read for the landing page: anyone (even logged out) can SEE the
 -- numbers and the map. Writes stay login-only (see the policies below).
 create policy "read areas"    on affected_areas for select using (auth.role() in ('authenticated', 'anon'));
@@ -87,9 +128,11 @@ create policy "anyone can add an area" on affected_areas for insert
   with check (auth.role() = 'authenticated');
 create policy "read needs"    on needs           for select using (auth.role() in ('authenticated', 'anon'));
 create policy "read offers"   on offers          for select using (auth.role() in ('authenticated', 'anon'));
--- Profiles hold emails and phone numbers: login-only. The landing page
--- gets its numbers from the public_stats() RPC instead.
-create policy "read profiles" on profiles       for select using (auth.role() = 'authenticated');
+-- Profiles hold emails and phone numbers: each user reads only their own
+-- row (admins may read any). The landing page gets its numbers from the
+-- public_stats() RPC instead.
+create policy "read profiles" on profiles for select
+  using (auth.uid() = id or public.is_admin());
 
 -- Anyone can create their OWN profile row on signup, but nobody can
 -- give themselves the admin role that way.
@@ -98,30 +141,24 @@ create policy "create own profile" on profiles for insert
 
 -- A community member (or an admin) posts a need as themselves.
 -- NGOs and donors cannot post needs — they commit relief instead.
+-- A new need always starts open and unverified: nobody can insert a
+-- need that is already delivered or verified.
 create policy "post own need" on needs for insert
   with check (
     auth.uid() = posted_by
     and (select role from profiles where id = auth.uid()) in ('community', 'admin')
+    and status = 'open'
+    and verified = false
   );
 
--- An NGO / donor updates only their own offer (in transit, delivered).
-create policy "update own offer" on offers for update
-  using (auth.uid() = offered_by)
-  with check (auth.uid() = offered_by);
+-- Offers change only through the update_offer_status RPC (in transit,
+-- delivered). There is no UPDATE policy on offers, so a direct update —
+-- changing quantity, need or owner — is blocked by RLS.
 
--- A need row is updated by its poster (confirming delivery) or by an admin
--- (verifying / changing status). Nobody else may touch it.
--- (is_admin() is used instead of a profiles subquery: anon cannot read
--- profiles, and the subquery would fail their SELECTs with 42501.)
-create policy "admin or poster updates need" on needs for update
-  using (
-    auth.uid() = posted_by
-    or public.is_admin()
-  )
-  with check (
-    auth.uid() = posted_by
-    or public.is_admin()
-  );
+-- Needs change only through the RPCs (confirm_delivery) or an admin
+-- (the "admin needs" policy below). The poster has no direct UPDATE on
+-- needs, so verified, status and quantity cannot be faked with a direct
+-- update — including lowering the quantity below what is already committed.
 
 create policy "admin areas" on affected_areas for all using (public.is_admin());
 create policy "admin needs" on needs for all using (public.is_admin());

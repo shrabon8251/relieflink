@@ -13,16 +13,22 @@ export default function Register() {
   const [role, setRole] = useState<Role>('community');
   const [district, setDistrict] = useState('Feni');
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const err = await signUp(name.trim(), email.trim(), password, role, district);
+    setNotice(null);
+    const result = await signUp(name.trim(), email.trim(), password, role, district);
     setBusy(false);
-    if (err) {
-      setError(err);
+    if (result.error) {
+      setError(result.error);
+      return;
+    }
+    if (result.needsEmailConfirmation) {
+      setNotice('Account created — check your email for the confirmation link, then log in.');
       return;
     }
     navigate('/dashboard');
@@ -90,6 +96,7 @@ export default function Register() {
           />
         </label>
         {error && <p className="text-sm text-red-600">{error}</p>}
+        {notice && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{notice}</p>}
         <button
           type="submit"
           disabled={busy}

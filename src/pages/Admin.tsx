@@ -67,7 +67,7 @@ export default function Admin() {
     <div className="mx-auto max-w-6xl px-4 py-8">
       <h1 className="text-3xl font-bold text-stone-900">Admin dashboard</h1>
       <p className="mt-1 text-sm text-stone-600">
-        Verify needs and offers, manage areas, and watch the impact. Demo data — synthetic.
+        Close or reopen needs, and watch the impact. Demo data — synthetic.
       </p>
       {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
 

@@ -207,7 +207,15 @@ export async function commitOffer(input: NewOfferInput, profile: Profile): Promi
   if (input.quantity <= 0) {
     throw new Error('Quantity must be more than zero.');
   }
+  if (!Number.isInteger(input.quantity)) {
+    throw new Error('Quantity must be a whole number.');
+  }
   const need = loadDemoNeeds().find((n) => n.id === input.need_id);
+  // Same gate as the live RPC: a need that is already delivered or closed
+  // no longer accepts relief, even if some quantity is still uncommitted.
+  if (need && (need.status === 'delivered' || need.status === 'closed')) {
+    throw new Error('This need is no longer open');
+  }
   const committed = loadDemoOffers()
     .filter((o) => o.need_id === input.need_id)
     .reduce((sum, o) => sum + o.quantity, 0);
@@ -252,9 +260,30 @@ export async function updateOfferStatus(offerId: string, status: OfferStatus): P
   const offers = loadDemoOffers();
   const offer = offers.find((o) => o.id === offerId);
   if (!offer) return;
+  // Same forward-only rule as the live RPC: an offer moves
+  // committed -> in transit -> delivered and never goes back.
+  if (status !== 'in_transit' && status !== 'delivered') {
+    throw new Error('Invalid offer status');
+  }
+  if (offer.status === 'delivered') {
+    throw new Error('This offer is already delivered and cannot be moved back');
+  }
+  // Same one-step-at-a-time rule as the live RPC: committed ->
+  // in transit -> delivered, no skipping.
+  if (offer.status === 'committed' && status !== 'in_transit') {
+    throw new Error('Offer must go through in transit first');
+  }
+  if (offer.status === 'in_transit' && status !== 'delivered') {
+    throw new Error('Offer is already in transit');
+  }
+  // Same closed-need rule as the live RPC: the need is checked
+  // BEFORE the offer changes, so a closed need's offer cannot move.
+  const need = loadDemoNeeds().find((n) => n.id === offer.need_id);
+  if (need && need.status === 'closed') {
+    throw new Error('This need is closed');
+  }
   offer.status = status;
   saveDemoOffers(offers);
-  const need = loadDemoNeeds().find((n) => n.id === offer.need_id);
   if (!need) return;
   const needOffers = offers.filter((o) => o.need_id === offer.need_id);
   const needs = loadDemoNeeds().map((n) =>
@@ -282,11 +311,22 @@ function recomputeNeedStatus(need: Need, offers: Offer[]): NeedStatus {
 
 export async function confirmDelivery(needId: string): Promise<void> {
   if (isSupabaseConfigured && supabase) {
-    // The RPC checks the caller posted the need and that at least one
-    // offer for it is delivered before marking it verified.
+    // The RPC checks the caller posted the need, that the need itself is
+    // fully delivered, and that at least one offer for it is delivered
+    // before marking it verified.
     const { error } = await supabase.rpc('confirm_delivery', { p_need_id: needId });
     if (error) throw new Error(error.message);
     return;
+  }
+  // Demo parity with the live RPC: the need itself must be fully
+  // delivered (status 'delivered'), not just have a delivered offer.
+  const demoNeeds = loadDemoNeeds();
+  const demoNeed = demoNeeds.find((n) => n.id === needId);
+  if (!demoNeed) {
+    throw new Error('Need not found');
+  }
+  if (demoNeed.status !== 'delivered') {
+    throw new Error('Need is not fully delivered yet');
   }
   const hasDelivered = loadDemoOffers().some(
     (o) => o.need_id === needId && o.status === 'delivered',
@@ -294,7 +334,7 @@ export async function confirmDelivery(needId: string): Promise<void> {
   if (!hasDelivered) {
     throw new Error('Nothing delivered yet — the NGO has not marked any offer as delivered.');
   }
-  const needs = loadDemoNeeds().map((n) => (n.id === needId ? { ...n, verified: true } : n));
+  const needs = demoNeeds.map((n) => (n.id === needId ? { ...n, verified: true } : n));
   saveDemoNeeds(needs);
 }
 
@@ -321,7 +361,9 @@ export interface ImpactStats {
 export function computeStats(areas: Area[], needs: Need[], offers: Offer[]): ImpactStats {
   const familiesAffected = areas.reduce((sum, a) => sum + a.families_affected, 0);
   const needsOpen = needs.filter((n) => n.status === 'open').length;
-  const needsMatched = needs.filter((n) => n.status !== 'open').length;
+  const needsMatched = needs.filter((n) =>
+    n.status === 'committed' || n.status === 'in_transit' || n.status === 'delivered',
+  ).length;
   const needsDelivered = needs.filter((n) => n.status === 'delivered').length;
   const activeNgos = new Set(offers.map((o) => o.org_name)).size;
   return {

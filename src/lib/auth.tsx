@@ -16,8 +16,16 @@ interface AuthState {
     password: string,
     role: Role,
     district: string,
-  ) => Promise<string | null>;
+  ) => Promise<SignUpResult>;
   signOut: () => Promise<void>;
+}
+
+// Signup can end two ways: signed in right away, or waiting on the
+// email confirmation link (no session yet). The caller needs to tell
+// those apart, so signUp returns both.
+export interface SignUpResult {
+  error: string | null;
+  needsEmailConfirmation: boolean;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -97,7 +105,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     password: string,
     role: Role,
     district: string,
-  ): Promise<string | null> => {
+  ): Promise<SignUpResult> => {
     if (!isSupabaseConfigured || !supabase) {
       const p: Profile = {
         id: `demo-${Date.now()}`,
@@ -110,23 +118,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       };
       localStorage.setItem(LS_SESSION, JSON.stringify(p));
       setProfile(p);
-      return null;
+      return { error: null, needsEmailConfirmation: false };
     }
-    const { data, error } = await supabase.auth.signUp({ email, password });
-    if (error) return error.message;
+    // The profile fields travel as user metadata: the on_auth_user_created
+    // trigger reads them to build the profile row. That matters because
+    // with email confirmation on, signup returns no session, so the app
+    // cannot insert the profile itself (anon has no privileges on profiles).
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: {
+          name,
+          role,
+          district,
+          org_name: role === 'ngo' ? name : null,
+        },
+      },
+    });
+    if (error) return { error: error.message, needsEmailConfirmation: false };
+    if (!data.session) {
+      // Email confirmation is on: no session yet, so a profile insert
+      // here would run as anon and fail. The trigger already created the
+      // row — the user just has to confirm by email, then log in.
+      return { error: null, needsEmailConfirmation: true };
+    }
     if (data.user) {
-      const { error: perr } = await supabase.from('profiles').insert({
-        id: data.user.id,
-        email,
-        name,
-        role,
-        org_name: role === 'ngo' ? name : null,
-        district,
-      });
-      if (perr) return perr.message;
+      // Idempotent: the trigger may already have created this row.
+      // ignoreDuplicates makes the insert a no-op in that case instead
+      // of failing on the duplicate key.
+      const { error: perr } = await supabase.from('profiles').upsert(
+        {
+          id: data.user.id,
+          email,
+          name,
+          role,
+          org_name: role === 'ngo' ? name : null,
+          district,
+        },
+        { onConflict: 'id', ignoreDuplicates: true },
+      );
+      if (perr) return { error: perr.message, needsEmailConfirmation: false };
       setProfile({ id: data.user.id, email, name, role, org_name: role === 'ngo' ? name : null, phone: null, district });
     }
-    return null;
+    return { error: null, needsEmailConfirmation: false };
   };
 
   const signOut = async () => {

@@ -100,6 +100,7 @@ declare
   v_caller uuid := auth.uid();
   v_need_id uuid;
   v_offered_by uuid;
+  v_current_status text;
   v_need_quantity int;
   v_need_status text;
   v_delivered_qty int;
@@ -114,7 +115,7 @@ begin
     raise exception 'Invalid offer status';
   end if;
 
-  select need_id, offered_by into v_need_id, v_offered_by
+  select need_id, offered_by, status into v_need_id, v_offered_by, v_current_status
     from public.offers where id = p_offer_id
     for update;
 
@@ -127,16 +128,33 @@ begin
     raise exception 'You can only update your own offer';
   end if;
 
-  update public.offers set status = p_status where id = p_offer_id;
+  -- Offers only move forward, one step at a time:
+  -- committed -> in_transit -> delivered.
+  -- A delivered offer cannot go back to in transit — otherwise a
+  -- verified delivery could be undone while verified stays true.
+  if v_current_status = 'delivered' then
+    raise exception 'This offer is already delivered and cannot be moved back';
+  end if;
 
+  if v_current_status = 'committed' and p_status <> 'in_transit' then
+    raise exception 'Offer must go through in transit first';
+  end if;
+
+  if v_current_status = 'in_transit' and p_status <> 'delivered' then
+    raise exception 'Offer is already in transit';
+  end if;
+
+  -- The need is locked and checked BEFORE the offer changes, so an
+  -- offer on a closed need cannot change at all.
   select quantity, status into v_need_quantity, v_need_status
     from public.needs where id = v_need_id
     for update;
 
-  -- A closed need stays closed.
   if v_need_status = 'closed' then
-    return;
+    raise exception 'This need is closed';
   end if;
+
+  update public.offers set status = p_status where id = p_offer_id;
 
   select coalesce(sum(quantity) filter (where status = 'delivered'), 0),
          coalesce(sum(quantity), 0),
@@ -159,7 +177,8 @@ $$;
 grant execute on function public.update_offer_status(uuid, text) to authenticated;
 
 -- The community member who posted the need confirms the relief arrived.
--- Only possible once at least one offer for the need is delivered.
+-- Only possible once the need itself is fully delivered (status =
+-- 'delivered') and at least one offer for it is delivered.
 create or replace function public.confirm_delivery(
   p_need_id uuid
 ) returns void
@@ -170,12 +189,13 @@ as $$
 declare
   v_caller uuid := auth.uid();
   v_posted_by uuid;
+  v_status text;
 begin
   if v_caller is null then
     raise exception 'Not signed in';
   end if;
 
-  select posted_by into v_posted_by
+  select posted_by, status into v_posted_by, v_status
     from public.needs where id = p_need_id;
 
   if not found then
@@ -184,6 +204,10 @@ begin
 
   if v_posted_by <> v_caller then
     raise exception 'Only the community member who posted this need can confirm delivery';
+  end if;
+
+  if v_status <> 'delivered' then
+    raise exception 'Need is not fully delivered yet';
   end if;
 
   if not exists (
@@ -212,7 +236,7 @@ as $$
     'areasAffected', (select count(*) from public.affected_areas),
     'familiesAffected', (select coalesce(sum(families_affected), 0) from public.affected_areas),
     'needsOpen', (select count(*) from public.needs where status = 'open'),
-    'needsMatched', (select count(*) from public.needs where status <> 'open'),
+    'needsMatched', (select count(*) from public.needs where status in ('committed', 'in_transit', 'delivered')),
     'needsDelivered', (select count(*) from public.needs where status = 'delivered'),
     'activeNgos', (select count(distinct org_name) from public.offers)
   );

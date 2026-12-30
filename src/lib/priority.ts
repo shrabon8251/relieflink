@@ -46,13 +46,16 @@ export function remainingQty(need: Need): number {
   return Math.max(0, need.quantity - committed);
 }
 
-// Coverage for one area: share of needs that are no longer open.
+// Coverage for one area: share of needs with committed relief.
+// A closed need never counts as matched — closed is not fulfilled.
 export function areaCoverage(
   areaId: string,
   needs: Need[],
 ): { total: number; matched: number; pct: number } {
   const list = needs.filter((n) => n.area_id === areaId);
-  const matched = list.filter((n) => n.status !== 'open').length;
+  const matched = list.filter((n) =>
+    n.status === 'committed' || n.status === 'in_transit' || n.status === 'delivered',
+  ).length;
   return {
     total: list.length,
     matched,

@@ -66,6 +66,7 @@ export default function PostNeed() {
   const { profile } = useAuth();
   const navigate = useNavigate();
   const [areas, setAreas] = useState<Area[]>([]);
+  const [areasLoading, setAreasLoading] = useState(true);
   const [mode, setMode] = useState<'existing' | 'new'>('existing');
   const [areaId, setAreaId] = useState('');
   const [category, setCategory] = useState<NeedCategory>('food');
@@ -89,10 +90,17 @@ export default function PostNeed() {
   const [locating, setLocating] = useState(false);
 
   useEffect(() => {
-    fetchAreas().then((a) => {
-      setAreas(a);
-      if (a.length > 0) setAreaId(a[0].id);
-    });
+    fetchAreas()
+      .then((a) => {
+        setAreas(a);
+        if (a.length > 0) setAreaId(a[0].id);
+      })
+      .catch(() => {
+        // Areas failed to load — the form still renders, but the submit
+        // button stays gated until a retry loads them (see below).
+        setAreas([]);
+      })
+      .finally(() => setAreasLoading(false));
   }, []);
 
   // Moving the district moves the pin to that district's centre;
@@ -385,12 +393,15 @@ export default function PostNeed() {
           </select>
         </label>
         {error && <p className="text-sm text-red-600">{error}</p>}
+        {areasLoading && (
+          <p className="text-sm text-stone-500">Loading areas…</p>
+        )}
         <button
           type="submit"
-          disabled={busy}
+          disabled={busy || areasLoading || (mode === 'existing' && areas.length === 0)}
           className="w-full rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
         >
-          {busy ? 'Posting…' : 'Post this need'}
+          {areasLoading ? 'Loading areas…' : busy ? 'Posting…' : 'Post this need'}
         </button>
       </form>
     </div>
