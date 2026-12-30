@@ -1,4 +1,5 @@
 import type { Area, Need } from './types';
+import { areaLabel } from './types';
 
 // Smart Relief Priority Engine — rule-based, no AI API needed.
 // A need scores higher when its area is more severe, the need is more
@@ -47,20 +48,61 @@ export function remainingQty(need: Need): number {
 }
 
 // Coverage for one area: share of needs with committed relief.
-// A closed need never counts as matched — closed is not fulfilled.
+// A need counts as covered when it is matched (committed / in transit /
+// delivered) OR when it was delivered and then closed by an admin:
+// confirm_delivery only sets verified=true once the need is fully
+// delivered, so closed + verified means the relief arrived and the need
+// was closed afterwards. A closed need that was never delivered
+// (verified=false) is NOT covered — closing it did not fulfil it.
 export function areaCoverage(
   areaId: string,
   needs: Need[],
 ): { total: number; matched: number; pct: number } {
   const list = needs.filter((n) => n.area_id === areaId);
-  const matched = list.filter((n) =>
-    n.status === 'committed' || n.status === 'in_transit' || n.status === 'delivered',
+  const matched = list.filter(
+    (n) =>
+      n.status === 'committed' ||
+      n.status === 'in_transit' ||
+      n.status === 'delivered' ||
+      (n.status === 'closed' && n.verified === true),
   ).length;
   return {
     total: list.length,
     matched,
     pct: list.length ? Math.round((matched / list.length) * 100) : 0,
   };
+}
+
+export interface AreaCoverageEntry {
+  area: Area;
+  total: number;
+  matched: number;
+  pct: number;
+}
+
+// Least-covered areas first. Coverage alone is not enough: several areas
+// can share 0%, and a plain sort by % with a top-3 cut then picks
+// whichever areas the fetch order (families_affected desc) happens to
+// put first — a moderate area with 1 unmet need can push out a critical
+// area with the most unmet needs. So ties break by severity (critical
+// first), then by most unmatched needs. The final label tie-break keeps
+// the order deterministic instead of depending on fetch order.
+export function leastCoveredAreas(
+  areas: Area[],
+  needs: Need[],
+  count = 3,
+): AreaCoverageEntry[] {
+  return areas
+    .map((a) => ({ area: a, ...areaCoverage(a.id, needs) }))
+    .filter((c) => c.total > 0)
+    .sort(
+      (a, b) =>
+        a.pct - b.pct ||
+        SEVERITY_W[b.area.severity] - SEVERITY_W[a.area.severity] ||
+        (b.total - b.matched) - (a.total - a.matched) ||
+        areaLabel(a.area).localeCompare(areaLabel(b.area)),
+    )
+    .slice(0, count);
 }
 
 // When a need is already fully covered, point the donor at the most

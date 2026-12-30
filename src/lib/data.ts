@@ -149,6 +149,13 @@ export interface NewNeedInput {
 }
 
 export async function postNeed(input: NewNeedInput, profile: Profile): Promise<Need> {
+  // Posting a need is a Community-only job (Docs §2, full doc §3). The live
+  // database enforces the same rule (RLS "post own need"); checking here
+  // gives a clear message instead of a raw 403, and covers demo mode, where
+  // there is no RLS — without this, any role could post a need offline.
+  if (profile.role !== 'community') {
+    throw new Error('Only community accounts can post a need.');
+  }
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
       .from('needs')

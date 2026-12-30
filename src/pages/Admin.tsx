@@ -29,6 +29,18 @@ export default function Admin() {
     load();
   }, [load]);
 
+  // Realtime: refresh the board every 30s, same as the Dashboard, so the
+  // Admin view never goes stale while relief work is happening — without
+  // this, Admin showed a frozen mount-time snapshot (BUG-V08/V09/V10)
+  // while the board kept updating.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const id = window.setInterval(() => {
+      load();
+    }, 30000);
+    return () => window.clearInterval(id);
+  }, [load]);
+
   const stats = useMemo(
     () => (areas.length ? computeStats(areas, needs, offers) : null),
     [areas, needs, offers],

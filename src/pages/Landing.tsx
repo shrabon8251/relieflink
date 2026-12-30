@@ -30,6 +30,20 @@ export default function Landing() {
     };
   }, []);
 
+  // Refresh the stats every 30s, same as the Dashboard, so Home and
+  // Dashboard never show different snapshots of a changing database.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const id = window.setInterval(() => {
+      fetchImpactStats()
+        .then((s) => setStats(s))
+        .catch(() => {
+          // A failed refresh keeps the last good numbers.
+        });
+    }, 30000);
+    return () => window.clearInterval(id);
+  }, []);
+
   return (
     <div>
       {/* Hero */}

@@ -55,6 +55,14 @@ export default function NeedCard({
   const isPoster = profile && profile.id === need.posted_by;
   const awaitingConfirm = need.status === 'delivered' && !need.verified;
 
+  // A need that was delivered + verified and later closed by an admin
+  // keeps its delivery outcome visible: the primary pill stays
+  // "Delivered" and the closure is a separate marker, so the delivery
+  // state is never silently replaced by "Closed". A closed need that
+  // was never delivered keeps the plain "Closed" pill.
+  const closedVerified = need.status === 'closed' && need.verified;
+  const displayStatus = closedVerified ? 'delivered' : need.status;
+
   const handleCommit = async (e: FormEvent) => {
     e.preventDefault();
     if (!profile) return;
@@ -107,14 +115,22 @@ export default function NeedCard({
             {need.area ? areaLabel(need.area) : 'Area unknown'} ·{' '}
             {need.quantity.toLocaleString()} {need.unit}
           </p>
-          {committed > 0 && (
+          {(committed > 0 || need.status === 'open') && (
             <p className="mt-1 text-sm font-medium text-stone-700">
-              {committed.toLocaleString()} of {need.quantity.toLocaleString()} committed ·{' '}
-              <span className={remaining === 0 ? 'text-emerald-700' : 'text-amber-700'}>
-                {remaining === 0
-                  ? 'fully covered'
-                  : `${remaining.toLocaleString()} still needed`}
-              </span>
+              {committed > 0 ? (
+                <>
+                  {committed.toLocaleString()} of {need.quantity.toLocaleString()} committed ·{' '}
+                  <span className={remaining === 0 ? 'text-emerald-700' : 'text-amber-700'}>
+                    {remaining === 0
+                      ? 'fully covered'
+                      : `${remaining.toLocaleString()} still needed`}
+                  </span>
+                </>
+              ) : (
+                <span className="text-amber-700">
+                  {remaining.toLocaleString()} still needed
+                </span>
+              )}
             </p>
           )}
         </div>
@@ -122,9 +138,14 @@ export default function NeedCard({
           <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${URGENCY_STYLE[need.urgency]}`}>
             {need.urgency}
           </span>
-          <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS_STYLE[need.status]}`}>
-            {STATUS_LABELS[need.status]}
+          <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS_STYLE[displayStatus]}`}>
+            {STATUS_LABELS[displayStatus]}
           </span>
+          {closedVerified && (
+            <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS_STYLE.closed}`}>
+              Closed
+            </span>
+          )}
           {need.verified && (
             <span className="rounded-full bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white">
               ✓ Verified delivery

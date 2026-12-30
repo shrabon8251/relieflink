@@ -5,9 +5,11 @@ import { fetchAreas, fetchNeeds } from '../lib/data';
 import { areaCoverage } from '../lib/priority';
 import type { Area, Need } from '../lib/types';
 import { areaLabel, DISASTER_LABELS, SEVERITY_LABELS } from '../lib/types';
+import { useAuth } from '../lib/auth';
 
 export default function AreaDetail() {
   const { id } = useParams<{ id: string }>();
+  const { profile } = useAuth();
   const [area, setArea] = useState<Area | null>(null);
   const [needs, setNeeds] = useState<Need[]>([]);
   const [loading, setLoading] = useState(true);
@@ -67,12 +69,14 @@ export default function AreaDetail() {
 
       <div className="mt-6 flex items-center justify-between">
         <h2 className="text-xl font-bold text-stone-900">Needs in this area</h2>
-        <Link
-          to="/needs/new"
-          className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-800"
-        >
-          + Post a need
-        </Link>
+        {profile?.role === 'community' && (
+          <Link
+            to="/needs/new"
+            className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-800"
+          >
+            + Post a need
+          </Link>
+        )}
       </div>
       <div className="mt-4 grid gap-4 md:grid-cols-2">
         {needs.map((need) => (

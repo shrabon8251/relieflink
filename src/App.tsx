@@ -34,6 +34,19 @@ function RequireAdmin({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+// Posting a need is a Community-only job (Docs §2, full doc §3): NGOs and
+// donors commit supplies instead, and Admin watches stats + closes/reopens
+// needs. The server enforces the same rule (RLS "post own need").
+function RequireCommunity({ children }: { children: ReactNode }) {
+  const { profile, loading } = useAuth();
+  if (loading) {
+    return <p className="mx-auto max-w-6xl px-4 py-12 text-sm text-stone-500">Loading…</p>;
+  }
+  if (!profile) return <Navigate to="/login" replace />;
+  if (profile.role !== 'community') return <Navigate to="/dashboard" replace />;
+  return <>{children}</>;
+}
+
 export default function App() {
   return (
     <AuthProvider>
@@ -65,9 +78,9 @@ export default function App() {
               <Route
                 path="/needs/new"
                 element={
-                  <RequireAuth>
+                  <RequireCommunity>
                     <PostNeed />
-                  </RequireAuth>
+                  </RequireCommunity>
                 }
               />
               <Route

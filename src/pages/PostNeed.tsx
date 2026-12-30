@@ -133,6 +133,14 @@ export default function PostNeed() {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!profile) return;
+    // Belt-and-braces with the RequireCommunity route guard: posting is a
+    // Community-only job. Checking here, before createArea, also stops a
+    // non-community submit from leaving an orphan area behind (creating an
+    // area is allowed for any logged-in user; the need insert would fail).
+    if (profile.role !== 'community') {
+      setError('Only community accounts can post a need.');
+      return;
+    }
     setBusy(true);
     setError(null);
     try {

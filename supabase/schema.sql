@@ -139,14 +139,15 @@ create policy "read profiles" on profiles for select
 create policy "create own profile" on profiles for insert
   with check (auth.uid() = id and role <> 'admin');
 
--- A community member (or an admin) posts a need as themselves.
--- NGOs and donors cannot post needs — they commit relief instead.
+-- A community member posts a need as themselves. NGOs, donors and admins
+-- cannot post needs — NGOs and donors commit relief instead, and Admin
+-- watches impact statistics and closes/reopens needs (Docs §2, full doc §3).
 -- A new need always starts open and unverified: nobody can insert a
 -- need that is already delivered or verified.
 create policy "post own need" on needs for insert
   with check (
     auth.uid() = posted_by
-    and (select role from profiles where id = auth.uid()) in ('community', 'admin')
+    and (select role from profiles where id = auth.uid()) = 'community'
     and status = 'open'
     and verified = false
   );
@@ -160,8 +161,13 @@ create policy "post own need" on needs for insert
 -- needs, so verified, status and quantity cannot be faked with a direct
 -- update — including lowering the quantity below what is already committed.
 
+-- Admins manage needs (close/reopen, delete) but cannot INSERT them:
+-- posting is Community-only ("post own need" above), and RLS policies are
+-- OR-ed, so a FOR ALL admin policy would silently keep admin INSERT open.
+-- (The RPCs are SECURITY DEFINER, so they are unaffected by this split.)
 create policy "admin areas" on affected_areas for all using (public.is_admin());
-create policy "admin needs" on needs for all using (public.is_admin());
+create policy "admin needs update" on needs for update using (public.is_admin());
+create policy "admin needs delete" on needs for delete using (public.is_admin());
 
 -- Table-level grants: RLS policies alone are not enough. Without these,
 -- PostgREST (anon / authenticated roles) gets 42501 "permission denied

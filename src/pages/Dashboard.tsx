@@ -4,7 +4,7 @@ import AreaMap from '../components/AreaMap';
 import NeedCard from '../components/NeedCard';
 import StatsBar from '../components/StatsBar';
 import { fetchAreas, fetchNeeds, fetchAllOffers, computeStats } from '../lib/data';
-import { topPriorities, areaCoverage } from '../lib/priority';
+import { topPriorities, leastCoveredAreas } from '../lib/priority';
 import type { Area, Need, Offer, NeedCategory, NeedStatus, Urgency } from '../lib/types';
 import { areaLabel } from '../lib/types';
 import type { ImpactStats } from '../lib/data';
@@ -57,12 +57,7 @@ export default function Dashboard() {
   const priorities = useMemo(() => topPriorities(needs, areas, 3), [needs, areas]);
 
   const coverageGap = useMemo(
-    () =>
-      areas
-        .map((a) => ({ area: a, ...areaCoverage(a.id, needs) }))
-        .filter((c) => c.total > 0)
-        .sort((a, b) => a.pct - b.pct)
-        .slice(0, 3),
+    () => leastCoveredAreas(areas, needs, 3),
     [areas, needs],
   );
 
@@ -88,12 +83,14 @@ export default function Dashboard() {
             synthetic, for demonstration only.
           </p>
         </div>
-        <Link
-          to="/needs/new"
-          className="rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-800"
-        >
-          + Post a need
-        </Link>
+        {profile?.role === 'community' && (
+          <Link
+            to="/needs/new"
+            className="rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-800"
+          >
+            + Post a need
+          </Link>
+        )}
       </div>
 
       <div className="mt-6">
@@ -188,6 +185,7 @@ export default function Dashboard() {
             <option value="committed">Committed</option>
             <option value="in_transit">In transit</option>
             <option value="delivered">Delivered</option>
+            <option value="closed">Closed</option>
           </select>
         </label>
         <label className="block">
