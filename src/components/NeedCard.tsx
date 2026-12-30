@@ -1,0 +1,267 @@
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+import { Link } from 'react-router-dom';
+import { useAuth } from '../lib/auth';
+import { commitOffer, confirmDelivery, updateOfferStatus } from '../lib/data';
+import { remainingQty, suggestAlternative } from '../lib/priority';
+import type { Need } from '../lib/types';
+import { areaLabel, CATEGORY_LABELS, STATUS_LABELS } from '../lib/types';
+
+const URGENCY_STYLE: Record<string, string> = {
+  urgent: 'bg-red-100 text-red-800',
+  high: 'bg-orange-100 text-orange-800',
+  normal: 'bg-stone-100 text-stone-700',
+};
+
+const STATUS_STYLE: Record<string, string> = {
+  open: 'bg-emerald-100 text-emerald-800',
+  committed: 'bg-sky-100 text-sky-800',
+  in_transit: 'bg-amber-100 text-amber-800',
+  delivered: 'bg-stone-200 text-stone-700',
+  closed: 'bg-stone-100 text-stone-500',
+};
+
+export default function NeedCard({
+  need,
+  allNeeds,
+  onChanged,
+}: {
+  need: Need;
+  allNeeds?: Need[];
+  onChanged: () => void;
+}) {
+  const { profile } = useAuth();
+  const [showCommit, setShowCommit] = useState(false);
+  const [quantity, setQuantity] = useState(need.quantity);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const remaining = remainingQty(need);
+  const committed = need.quantity - remaining;
+  const overCommit = showCommit && quantity > remaining;
+  const alternative =
+    overCommit && allNeeds ? suggestAlternative(allNeeds, need.category, need.id) : null;
+
+  const canCommit =
+    profile && (profile.role === 'ngo' || profile.role === 'donor') && need.status === 'open';
+
+  const myOffer = profile
+    ? (need.offers ?? []).find((o) => o.offered_by === profile.id)
+    : undefined;
+
+  const isPoster = profile && profile.id === need.posted_by;
+  const awaitingConfirm = need.status === 'delivered' && !need.verified;
+
+  const handleCommit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!profile) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await commitOffer({ need_id: need.id, quantity, note }, profile);
+      setShowCommit(false);
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not commit the offer.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAdvance = async (status: 'in_transit' | 'delivered') => {
+    if (!myOffer) return;
+    setBusy(true);
+    try {
+      await updateOfferStatus(myOffer.id, status);
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update the status.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirm = async () => {
+    setBusy(true);
+    try {
+      await confirmDelivery(need.id);
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not confirm the delivery.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <article className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm transition-shadow hover:shadow-md">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
+            {CATEGORY_LABELS[need.category]}
+          </p>
+          <h3 className="mt-0.5 text-lg font-bold text-stone-900">{need.item}</h3>
+          <p className="text-sm text-stone-600">
+            {need.area ? areaLabel(need.area) : 'Area unknown'} ·{' '}
+            {need.quantity.toLocaleString()} {need.unit}
+          </p>
+          {committed > 0 && (
+            <p className="mt-1 text-sm font-medium text-stone-700">
+              {committed.toLocaleString()} of {need.quantity.toLocaleString()} committed ·{' '}
+              <span className={remaining === 0 ? 'text-emerald-700' : 'text-amber-700'}>
+                {remaining === 0
+                  ? 'fully covered'
+                  : `${remaining.toLocaleString()} still needed`}
+              </span>
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${URGENCY_STYLE[need.urgency]}`}>
+            {need.urgency}
+          </span>
+          <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS_STYLE[need.status]}`}>
+            {STATUS_LABELS[need.status]}
+          </span>
+          {need.verified && (
+            <span className="rounded-full bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white">
+              ✓ Verified delivery
+            </span>
+          )}
+        </div>
+      </div>
+
+      {(need.offers ?? []).length > 0 && (
+        <div className="mt-3 space-y-1.5 border-t border-stone-100 pt-3">
+          {(need.offers ?? []).map((offer) => (
+            <p key={offer.id} className="text-sm text-stone-600">
+              <span className="font-semibold text-stone-800">{offer.org_name}</span> committed{' '}
+              {offer.quantity.toLocaleString()} ·{' '}
+              <span className="capitalize">{offer.status.replace('_', ' ')}</span>
+              {offer.note ? ` — ${offer.note}` : ''}
+            </p>
+          ))}
+        </div>
+      )}
+
+      {awaitingConfirm && (
+        <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          Delivered by the NGO — awaiting confirmation from the community.
+        </p>
+      )}
+
+      {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+
+      <div className="mt-3 flex flex-wrap gap-2">
+        {canCommit && !showCommit && (
+          <button
+            onClick={() => setShowCommit(true)}
+            className="rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
+          >
+            Commit an offer
+          </button>
+        )}
+        {myOffer && myOffer.status === 'committed' && (
+          <button
+            onClick={() => handleAdvance('in_transit')}
+            disabled={busy}
+            className="rounded-lg bg-amber-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+          >
+            Mark in transit
+          </button>
+        )}
+        {myOffer && myOffer.status === 'in_transit' && (
+          <button
+            onClick={() => handleAdvance('delivered')}
+            disabled={busy}
+            className="rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+          >
+            Mark delivered
+          </button>
+        )}
+        {awaitingConfirm && isPoster && (
+          <button
+            onClick={handleConfirm}
+            disabled={busy}
+            className="rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+          >
+            Confirm received
+          </button>
+        )}
+        {need.area && (
+          <Link
+            to={`/areas/${need.area.id}`}
+            className="rounded-lg border border-stone-300 px-3.5 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100"
+          >
+            Area details
+          </Link>
+        )}
+      </div>
+
+      {showCommit && (
+        <form onSubmit={handleCommit} className="mt-3 space-y-3 rounded-lg bg-stone-50 p-3">
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-xs font-semibold text-stone-600">
+                Quantity (still needed: {remaining.toLocaleString()})
+              </span>
+              <input
+                type="number"
+                min={1}
+                value={quantity}
+                onChange={(e) => setQuantity(Number(e.target.value))}
+                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                required
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-semibold text-stone-600">Unit</span>
+              <input type="text" value={need.unit} disabled className="mt-1 w-full rounded-lg border border-stone-200 bg-stone-100 px-3 py-2 text-sm text-stone-500" />
+            </label>
+          </div>
+          {overCommit && (
+            <p className="rounded-lg bg-amber-100 px-3 py-2 text-sm text-amber-900">
+              This need only needs {remaining.toLocaleString()} more — {quantity.toLocaleString()}{' '}
+              would be more than required.
+              {alternative && alternative.area ? (
+                <>
+                  {' '}Consider helping {alternative.area.district} instead: {alternative.item} (
+                  {remainingQty(alternative).toLocaleString()} {alternative.unit} still needed).
+                </>
+              ) : (
+                <> Consider a smaller quantity, or pick another open need.</>
+              )}
+            </p>
+          )}
+          <label className="block">
+            <span className="text-xs font-semibold text-stone-600">Note (optional)</span>
+            <input
+              type="text"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="e.g. Departing Dhaka tomorrow morning"
+              className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+            />
+          </label>
+          <div className="flex gap-2">
+            <button
+              type="submit"
+              disabled={busy}
+              className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+            >
+              {busy ? 'Committing…' : 'Confirm commitment'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowCommit(false)}
+              className="rounded-lg border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+    </article>
+  );
+}
