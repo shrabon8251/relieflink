@@ -40,11 +40,24 @@ export default function NeedCard({
   const remaining = remainingQty(need);
   const committed = need.quantity - remaining;
   const overCommit = showCommit && quantity > remaining;
+  // A commitment is only valid for a whole number of units between 1 and
+  // what is still needed. On a fully covered need the quantity defaults
+  // to 0 (remainingQty), so without this the Confirm button stays enabled
+  // on an invalid zero-quantity commitment.
+  const quantityValid =
+    Number.isInteger(quantity) && quantity >= 1 && quantity <= remaining;
   const alternative =
     overCommit && allNeeds ? suggestAlternative(allNeeds, need.category, need.id) : null;
 
+  // The button shows only while something is still needed: a fully
+  // covered need can sit in the database with status 'open' (e.g. after
+  // an admin reopen), and offering "Commit an offer" on it invites an
+  // over-commit the database would have to reject (BUG-V17).
   const canCommit =
-    profile && (profile.role === 'ngo' || profile.role === 'donor') && need.status === 'open';
+    profile &&
+    (profile.role === 'ngo' || profile.role === 'donor') &&
+    need.status === 'open' &&
+    remaining > 0;
 
   // All of my offers on this need, not just the first one: a user can commit
   // twice to the same need, and each offer advances on its own.
@@ -66,6 +79,10 @@ export default function NeedCard({
   const handleCommit = async (e: FormEvent) => {
     e.preventDefault();
     if (!profile) return;
+    if (!quantityValid) {
+      setError('Enter a quantity between 1 and what is still needed.');
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -273,6 +290,11 @@ export default function NeedCard({
               )}
             </p>
           )}
+          {remaining === 0 && (
+            <p className="rounded-lg bg-stone-100 px-3 py-2 text-sm text-stone-700">
+              This need is already fully covered — there is nothing left to commit.
+            </p>
+          )}
           <label className="block">
             <span className="text-xs font-semibold text-stone-600">Note (optional)</span>
             <input
@@ -286,7 +308,7 @@ export default function NeedCard({
           <div className="flex gap-2">
             <button
               type="submit"
-              disabled={busy}
+              disabled={busy || !quantityValid}
               className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
             >
               {busy ? 'Committing…' : 'Confirm commitment'}
