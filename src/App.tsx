@@ -1,0 +1,88 @@
+import { BrowserRouter, HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+
+// The downloadable single-file preview runs from file://, where the
+// browser history API is unavailable — it uses hash routing instead.
+const Router = import.meta.env.VITE_USE_HASH_ROUTER === '1' ? HashRouter : BrowserRouter;
+import type { ReactNode } from 'react';
+import Navbar from './components/Navbar';
+import { AuthProvider, useAuth } from './lib/auth';
+import Landing from './pages/Landing';
+import Login from './pages/Login';
+import Register from './pages/Register';
+import Dashboard from './pages/Dashboard';
+import AreaDetail from './pages/AreaDetail';
+import PostNeed from './pages/PostNeed';
+import Admin from './pages/Admin';
+import Docs from './pages/Docs';
+
+function RequireAuth({ children }: { children: ReactNode }) {
+  const { profile, loading } = useAuth();
+  if (loading) {
+    return <p className="mx-auto max-w-6xl px-4 py-12 text-sm text-stone-500">Loading…</p>;
+  }
+  if (!profile) return <Navigate to="/login" replace />;
+  return <>{children}</>;
+}
+
+function RequireAdmin({ children }: { children: ReactNode }) {
+  const { profile, loading } = useAuth();
+  if (loading) {
+    return <p className="mx-auto max-w-6xl px-4 py-12 text-sm text-stone-500">Loading…</p>;
+  }
+  if (!profile) return <Navigate to="/login" replace />;
+  if (profile.role !== 'admin') return <Navigate to="/dashboard" replace />;
+  return <>{children}</>;
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <Router>
+        <div className="flex min-h-screen flex-col">
+          <Navbar />
+          <main className="flex-1">
+            <Routes>
+              <Route path="/" element={<Landing />} />
+              <Route path="/login" element={<Login />} />
+              <Route path="/register" element={<Register />} />
+              <Route path="/docs" element={<Docs />} />
+              <Route
+                path="/dashboard"
+                element={
+                  <RequireAuth>
+                    <Dashboard />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/areas/:id"
+                element={
+                  <RequireAuth>
+                    <AreaDetail />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/needs/new"
+                element={
+                  <RequireAuth>
+                    <PostNeed />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/admin"
+                element={
+                  <RequireAdmin>
+                    <Admin />
+                  </RequireAdmin>
+                }
+              />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </main>
+        </div>
+      </Router>
+    </AuthProvider>
+  );
+}

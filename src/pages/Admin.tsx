@@ -1,0 +1,188 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { fetchAreas, fetchNeeds, fetchAllOffers, computeStats, updateNeedStatus } from '../lib/data';
+import { areaCoverage } from '../lib/priority';
+import type { Area, Need, Offer } from '../lib/types';
+import { CATEGORY_LABELS, DISASTER_LABELS, STATUS_LABELS } from '../lib/types';
+
+export default function Admin() {
+  const [areas, setAreas] = useState<Area[]>([]);
+  const [needs, setNeeds] = useState<Need[]>([]);
+  const [offers, setOffers] = useState<Offer[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [a, n, o] = await Promise.all([fetchAreas(), fetchNeeds(), fetchAllOffers()]);
+      setAreas(a);
+      setNeeds(n);
+      setOffers(o);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load the admin board.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const stats = useMemo(
+    () => (areas.length ? computeStats(areas, needs, offers) : null),
+    [areas, needs, offers],
+  );
+
+  const verifiedDeliveries = useMemo(
+    () => needs.filter((n) => n.verified).length,
+    [needs],
+  );
+
+  const unmetDemand = useMemo(
+    () =>
+      needs
+        .filter((n) => n.status === 'open')
+        .reduce((sum, n) => sum + n.quantity - (n.offers ?? []).reduce((s, o) => s + o.quantity, 0), 0),
+    [needs],
+  );
+
+  const handleClose = async (need: Need) => {
+    setBusyId(need.id);
+    try {
+      await updateNeedStatus(need.id, need.status === 'closed' ? 'open' : 'closed');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update the need.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  if (loading) {
+    return <p className="mx-auto max-w-6xl px-4 py-12 text-sm text-stone-500">Loading admin board…</p>;
+  }
+
+  return (
+    <div className="mx-auto max-w-6xl px-4 py-8">
+      <h1 className="text-3xl font-bold text-stone-900">Admin dashboard</h1>
+      <p className="mt-1 text-sm text-stone-600">
+        Verify needs and offers, manage areas, and watch the impact. Demo data — synthetic.
+      </p>
+      {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
+
+      {stats && (
+        <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          {[
+            { label: 'Areas affected', value: stats.areasAffected },
+            { label: 'Families affected', value: stats.familiesAffected },
+            { label: 'Needs open', value: stats.needsOpen },
+            { label: 'Needs matched', value: stats.needsMatched },
+            { label: 'Needs delivered', value: stats.needsDelivered },
+            { label: 'Active NGOs', value: stats.activeNgos },
+          ].map((t) => (
+            <div key={t.label} className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
+              <p className="text-2xl font-bold text-stone-900">{t.value.toLocaleString()}</p>
+              <p className="mt-0.5 text-xs font-medium uppercase tracking-wide text-stone-500">{t.label}</p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <h2 className="mt-8 text-xl font-bold text-stone-900">Partnership impact</h2>
+      <div className="mt-3 grid gap-3 sm:grid-cols-3">
+        <div className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
+          <p className="text-2xl font-bold text-stone-900">{stats?.activeNgos ?? 0}</p>
+          <p className="mt-0.5 text-xs font-medium uppercase tracking-wide text-stone-500">
+            NGOs &amp; groups working together
+          </p>
+        </div>
+        <div className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
+          <p className="text-2xl font-bold text-stone-900">{verifiedDeliveries}</p>
+          <p className="mt-0.5 text-xs font-medium uppercase tracking-wide text-stone-500">
+            Deliveries verified by communities
+          </p>
+        </div>
+        <div className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
+          <p className="text-2xl font-bold text-stone-900">{unmetDemand.toLocaleString()}</p>
+          <p className="mt-0.5 text-xs font-medium uppercase tracking-wide text-stone-500">
+            Units of unmet demand remaining
+          </p>
+        </div>
+      </div>
+
+      <h2 className="mt-8 text-xl font-bold text-stone-900">Affected areas</h2>
+      <div className="mt-3 overflow-x-auto rounded-xl border border-stone-200 bg-white shadow-sm">
+        <table className="w-full text-left text-sm">
+          <thead className="border-b border-stone-200 bg-stone-50 text-xs uppercase tracking-wide text-stone-500">
+            <tr>
+              <th className="px-4 py-3">Area</th>
+              <th className="px-4 py-3">Disaster</th>
+              <th className="px-4 py-3">Severity</th>
+              <th className="px-4 py-3">Families</th>
+              <th className="px-4 py-3">Needs</th>
+              <th className="px-4 py-3">Coverage</th>
+            </tr>
+          </thead>
+          <tbody>
+            {areas.map((a) => (
+              <tr key={a.id} className="border-b border-stone-100 last:border-0">
+                <td className="px-4 py-3 font-semibold text-stone-900">
+                  {a.district} — {a.upazila}
+                </td>
+                <td className="px-4 py-3 text-stone-600">{DISASTER_LABELS[a.disaster_type]}</td>
+                <td className="px-4 py-3 capitalize text-stone-600">{a.severity}</td>
+                <td className="px-4 py-3 text-stone-600">{a.families_affected.toLocaleString()}</td>
+                <td className="px-4 py-3 text-stone-600">
+                  {needs.filter((n) => n.area_id === a.id).length}
+                </td>
+                <td className="px-4 py-3 font-semibold text-amber-700">
+                  {areaCoverage(a.id, needs).pct}%
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <h2 className="mt-8 text-xl font-bold text-stone-900">All needs</h2>
+      <div className="mt-3 space-y-3">
+        {needs.map((n) => (
+          <div key={n.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
+                {CATEGORY_LABELS[n.category]}
+              </p>
+              <p className="font-bold text-stone-900">{n.item}</p>
+              <p className="text-sm text-stone-600">
+                {n.area ? `${n.area.district} — ${n.area.upazila}` : ''} · {n.quantity.toLocaleString()} {n.unit} ·{' '}
+                {STATUS_LABELS[n.status]} · {(n.offers ?? []).length} offer(s)
+              </p>
+            </div>
+            <button
+              onClick={() => handleClose(n)}
+              disabled={busyId === n.id}
+              className="rounded-lg border border-stone-300 px-3.5 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
+            >
+              {n.status === 'closed' ? 'Reopen need' : 'Close need'}
+            </button>
+          </div>
+        ))}
+      </div>
+
+      <h2 className="mt-8 text-xl font-bold text-stone-900">All offers</h2>
+      <div className="mt-3 space-y-2">
+        {offers.map((o) => (
+          <p key={o.id} className="rounded-xl border border-stone-200 bg-white p-4 text-sm text-stone-600 shadow-sm">
+            <span className="font-semibold text-stone-900">{o.org_name}</span> —{' '}
+            {o.quantity.toLocaleString()} units · <span className="capitalize">{o.status.replace('_', ' ')}</span>
+            {o.note ? ` — ${o.note}` : ''}
+          </p>
+        ))}
+        {offers.length === 0 && (
+          <p className="text-sm text-stone-500">No offers yet.</p>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,109 @@
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { useAuth } from '../lib/auth';
+import type { Role } from '../lib/types';
+
+export default function Register() {
+  const { signUp } = useAuth();
+  const navigate = useNavigate();
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [role, setRole] = useState<Role>('community');
+  const [district, setDistrict] = useState('Feni');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    const err = await signUp(name.trim(), email.trim(), password, role, district);
+    setBusy(false);
+    if (err) {
+      setError(err);
+      return;
+    }
+    navigate('/dashboard');
+  };
+
+  return (
+    <div className="mx-auto max-w-md px-4 py-12">
+      <h1 className="text-3xl font-bold text-stone-900">Register</h1>
+      <p className="mt-1 text-sm text-stone-600">
+        Join as a community member, NGO, donor or volunteer.
+      </p>
+      <form onSubmit={handleSubmit} className="mt-6 space-y-4 rounded-xl border border-stone-200 bg-white p-6 shadow-sm">
+        <label className="block">
+          <span className="text-sm font-semibold text-stone-700">Your name / organisation name</span>
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+            placeholder="e.g. Rahim Uddin or Feni Relief Foundation"
+            required
+          />
+        </label>
+        <label className="block">
+          <span className="text-sm font-semibold text-stone-700">Email</span>
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+            required
+          />
+        </label>
+        <label className="block">
+          <span className="text-sm font-semibold text-stone-700">Password</span>
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+            minLength={6}
+            required
+          />
+        </label>
+        <label className="block">
+          <span className="text-sm font-semibold text-stone-700">I am joining as</span>
+          <select
+            value={role}
+            onChange={(e) => setRole(e.target.value as Role)}
+            className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+          >
+            <option value="community">Community member (affected area)</option>
+            <option value="ngo">NGO</option>
+            <option value="donor">Donor / Volunteer</option>
+          </select>
+        </label>
+        <label className="block">
+          <span className="text-sm font-semibold text-stone-700">District</span>
+          <input
+            type="text"
+            value={district}
+            onChange={(e) => setDistrict(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+            required
+          />
+        </label>
+        {error && <p className="text-sm text-red-600">{error}</p>}
+        <button
+          type="submit"
+          disabled={busy}
+          className="w-full rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+        >
+          {busy ? 'Creating account…' : 'Create account'}
+        </button>
+        <p className="text-center text-sm text-stone-600">
+          Already have an account?{' '}
+          <Link to="/login" className="font-semibold text-emerald-700">
+            Log in
+          </Link>
+        </p>
+      </form>
+    </div>
+  );
+}
