@@ -103,9 +103,9 @@ npm run dev`}
             demo accounts below are pre-confirmed, so they log in straight away.
           </p>
           <p>
-            Deploy: import the repo in Vercel, set <code>VITE_SUPABASE_URL</code> and{' '}
+            Deploy: import the repo in Netlify, set <code>VITE_SUPABASE_URL</code> and{' '}
             <code>VITE_SUPABASE_ANON_KEY</code> as environment variables, deploy. Requirements:
-            Node.js 20+, npm, a free Supabase account, a free Vercel account. No paid service
+            Node.js 20+, npm, a free Supabase account, a free Netlify account. No paid service
             is used anywhere.
           </p>
         </Section>
@@ -168,7 +168,7 @@ npm run dev`}
           <ul className="list-disc space-y-1 pl-5">
             <li><strong>Supabase</strong> — PostgreSQL database, authentication, realtime updates.</li>
             <li><strong>Leaflet + OpenStreetMap</strong> — interactive map and map tiles (free, no API key).</li>
-            <li><strong>Vercel</strong> — hosting the live frontend application.</li>
+            <li><strong>Netlify</strong> — hosting the live frontend application.</li>
             <li><strong>React, Vite, TypeScript, Tailwind CSS</strong> — open-source libraries and frameworks.</li>
           </ul>
           <p>No other third-party API, dataset or paid service is used. All demo data is synthetic and created by the team for this hackathon.</p>

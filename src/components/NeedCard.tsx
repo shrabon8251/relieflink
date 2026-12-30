@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react';
+import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
@@ -32,7 +32,7 @@ export default function NeedCard({
 }) {
   const { profile } = useAuth();
   const [showCommit, setShowCommit] = useState(false);
-  const [quantity, setQuantity] = useState(need.quantity);
+  const [quantity, setQuantity] = useState(remainingQty(need));
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -135,14 +135,48 @@ export default function NeedCard({
 
       {(need.offers ?? []).length > 0 && (
         <div className="mt-3 space-y-1.5 border-t border-stone-100 pt-3">
-          {(need.offers ?? []).map((offer) => (
-            <p key={offer.id} className="text-sm text-stone-600">
-              <span className="font-semibold text-stone-800">{offer.org_name}</span> committed{' '}
-              {offer.quantity.toLocaleString()} ·{' '}
-              <span className="capitalize">{offer.status.replace('_', ' ')}</span>
-              {offer.note ? ` — ${offer.note}` : ''}
-            </p>
-          ))}
+          {(need.offers ?? []).map((offer) => {
+            // The advance button lives on the offer's own row: a status
+            // button used to sit in a separate row below the whole list,
+            // so it looked like it belonged to the offer printed above it
+            // — e.g. a donor's own button next to another group's line.
+            const isMine = profile != null && offer.offered_by === profile.id;
+            return (
+              <div key={offer.id} className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm text-stone-600">
+                  <span className="font-semibold text-stone-800">{offer.org_name}</span> committed{' '}
+                  {offer.quantity.toLocaleString()} ·{' '}
+                  <span className="capitalize">{offer.status.replace('_', ' ')}</span>
+                  {offer.note ? ` — ${offer.note}` : ''}
+                  {isMine && (
+                    <span className="ml-1.5 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">
+                      Your offer
+                    </span>
+                  )}
+                </p>
+                {isMine && offer.status === 'committed' && (
+                  <button
+                    onClick={() => handleAdvance(offer.id, 'in_transit')}
+                    disabled={busy}
+                    className="rounded-lg bg-amber-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                  >
+                    Mark in transit
+                    {myOffers.length > 1 ? ` (${offer.quantity.toLocaleString()} ${need.unit})` : ''}
+                  </button>
+                )}
+                {isMine && offer.status === 'in_transit' && (
+                  <button
+                    onClick={() => handleAdvance(offer.id, 'delivered')}
+                    disabled={busy}
+                    className="rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                  >
+                    Mark delivered
+                    {myOffers.length > 1 ? ` (${offer.quantity.toLocaleString()} ${need.unit})` : ''}
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -163,30 +197,6 @@ export default function NeedCard({
             Commit an offer
           </button>
         )}
-        {myOffers.map((offer) => (
-          <Fragment key={offer.id}>
-            {offer.status === 'committed' && (
-              <button
-                onClick={() => handleAdvance(offer.id, 'in_transit')}
-                disabled={busy}
-                className="rounded-lg bg-amber-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
-              >
-                Mark in transit
-                {myOffers.length > 1 ? ` (${offer.quantity.toLocaleString()} ${need.unit})` : ''}
-              </button>
-            )}
-            {offer.status === 'in_transit' && (
-              <button
-                onClick={() => handleAdvance(offer.id, 'delivered')}
-                disabled={busy}
-                className="rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-              >
-                Mark delivered
-                {myOffers.length > 1 ? ` (${offer.quantity.toLocaleString()} ${need.unit})` : ''}
-              </button>
-            )}
-          </Fragment>
-        ))}
         {awaitingConfirm && isPoster && (
           <button
             onClick={handleConfirm}
@@ -216,6 +226,7 @@ export default function NeedCard({
               <input
                 type="number"
                 min={1}
+                max={remaining}
                 value={quantity}
                 onChange={(e) => setQuantity(Number(e.target.value))}
                 className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"

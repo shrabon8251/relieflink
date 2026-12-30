@@ -108,7 +108,7 @@ from needs n, profiles p
 where n.item = 'Medicine kits (ORS, saline)' and p.email = 'ngo@relieflink.demo';
 
 insert into offers (need_id, offered_by, org_name, quantity, note, status)
-select n.id, p.id, 'Sylhet Volunteer Group', 5, 'Boats on the way from Sylhet town.', 'in_transit'
+select n.id, p.id, 'Tanvir Hasan', 5, 'Boats on the way from Sylhet town.', 'in_transit'
 from needs n, profiles p
 where n.item = 'Rescue boats' and p.email = 'donor@relieflink.demo';
 

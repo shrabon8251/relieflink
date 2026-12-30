@@ -45,7 +45,7 @@ export const DEMO_NEEDS: Need[] = [
 
 export const DEMO_OFFERS: Offer[] = [
   { id: 'offer-1', need_id: 'need-3', offered_by: 'demo-ngo', org_name: 'Feni Relief Foundation', quantity: 200, note: 'Medicine kits ready in Dhaka, departing tomorrow morning.', status: 'committed', created_at: '2026-12-30T09:30:00Z' },
-  { id: 'offer-2', need_id: 'need-5', offered_by: 'demo-donor', org_name: 'Sylhet Volunteer Group', quantity: 5, note: 'Boats on the way from Sylhet town.', status: 'in_transit', created_at: '2026-12-30T08:00:00Z' },
+  { id: 'offer-2', need_id: 'need-5', offered_by: 'demo-donor', org_name: 'Tanvir Hasan', quantity: 5, note: 'Boats on the way from Sylhet town.', status: 'in_transit', created_at: '2026-12-30T08:00:00Z' },
   { id: 'offer-3', need_id: 'need-10', offered_by: 'demo-ngo', org_name: 'Feni Relief Foundation', quantity: 5000, note: 'Tablets packed, truck loading now.', status: 'committed', created_at: '2026-12-30T09:45:00Z' },
   { id: 'offer-4', need_id: 'need-11', offered_by: 'demo-donor', org_name: 'Cumilla Relief Collective', quantity: 300, note: 'Delivered to Burichang shelter centre.', status: 'delivered', created_at: '2026-12-29T18:00:00Z' },
   { id: 'offer-5', need_id: 'need-12', offered_by: 'demo-ngo', org_name: 'North Winter Relief Collective', quantity: 500, note: 'Blankets collected in Dhaka, truck leaving tonight.', status: 'committed', created_at: '2026-12-30T13:00:00Z' },
