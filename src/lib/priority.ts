@@ -31,8 +31,11 @@ export interface RankedNeed {
 }
 
 export function topPriorities(needs: Need[], areas: Area[], count = 3): RankedNeed[] {
+  // A need only counts as urgent while something is still needed: a
+  // fully covered need can sit in the database with status 'open'
+  // (e.g. after an admin reopen), and must never top the urgent list.
   return needs
-    .filter((n) => n.status === 'open')
+    .filter((n) => n.status === 'open' && remainingQty(n) > 0)
     .map((n) => {
       const area = areas.find((a) => a.id === n.area_id);
       return { need: n, score: priorityScore(n, area), reason: priorityReason(n, area) };

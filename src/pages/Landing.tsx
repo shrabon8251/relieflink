@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import AreaMap from '../components/AreaMap';
 import StatsBar from '../components/StatsBar';
 import { fetchAreas, fetchNeeds, fetchImpactStats } from '../lib/data';
+import { topPriorities } from '../lib/priority';
 import type { Area, Need } from '../lib/types';
 import type { ImpactStats } from '../lib/data';
 
@@ -155,11 +156,7 @@ export default function Landing() {
           </Link>
         </div>
         <div className="mt-4 grid gap-3 md:grid-cols-3">
-          {needs
-            .filter((n) => n.status === 'open')
-            .sort((a, b) => (a.urgency === 'urgent' ? 0 : 1) - (b.urgency === 'urgent' ? 0 : 1))
-            .slice(0, 3)
-            .map((n) => (
+          {topPriorities(needs, areas, 3).map(({ need: n }) => (
               <div key={n.id} className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm transition-shadow hover:shadow-md">
                 <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
                   {n.category}
