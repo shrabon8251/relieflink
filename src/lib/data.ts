@@ -181,12 +181,12 @@ export interface NewOfferInput {
 export async function commitOffer(input: NewOfferInput, profile: Profile): Promise<Offer> {
   const orgName = profile.org_name ?? profile.name;
   if (isSupabaseConfigured && supabase) {
-    // One atomic call: the RPC locks the need row, checks the remaining
-    // quantity and inserts the offer in a single transaction, so two NGOs
-    // committing at the same moment cannot over-commit the need.
+    // One atomic call: the RPC locks the need row, checks the caller, the
+    // role and the remaining quantity, and inserts the offer in a single
+    // transaction, so two NGOs committing at the same moment cannot
+    // over-commit the need.
     const { data: offerId, error } = await supabase.rpc('commit_offer', {
       p_need_id: input.need_id,
-      p_user_id: profile.id,
       p_org_name: orgName,
       p_quantity: input.quantity,
       p_note: input.note || '',
@@ -200,7 +200,13 @@ export async function commitOffer(input: NewOfferInput, profile: Profile): Promi
     if (fetchError) throw new Error(fetchError.message);
     return data as Offer;
   }
-  // Demo mode: same remaining-quantity rule, enforced locally.
+  // Demo mode: same rules, enforced locally.
+  if (profile.role !== 'ngo' && profile.role !== 'donor') {
+    throw new Error('Only NGOs and donors can commit relief.');
+  }
+  if (input.quantity <= 0) {
+    throw new Error('Quantity must be more than zero.');
+  }
   const need = loadDemoNeeds().find((n) => n.id === input.need_id);
   const committed = loadDemoOffers()
     .filter((o) => o.need_id === input.need_id)
@@ -222,24 +228,25 @@ export async function commitOffer(input: NewOfferInput, profile: Profile): Promi
   const offers = loadDemoOffers();
   offers.unshift(offer);
   saveDemoOffers(offers);
+  // A need stays open until it is fully covered.
   const needs = loadDemoNeeds().map((n) =>
-    n.id === input.need_id ? { ...n, status: 'committed' as NeedStatus } : n,
+    n.id === input.need_id
+      ? { ...n, status: (committed + input.quantity >= n.quantity ? 'committed' : 'open') as NeedStatus }
+      : n,
   );
   saveDemoNeeds(needs);
   return offer;
 }
 
 export async function updateOfferStatus(offerId: string, status: OfferStatus): Promise<void> {
-  const needStatus: NeedStatus = status === 'delivered' ? 'delivered' : 'in_transit';
   if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase
-      .from('offers')
-      .update({ status })
-      .eq('id', offerId)
-      .select('need_id')
-      .single();
+    // The RPC checks the caller owns the offer and recomputes the need
+    // status from all its offers in the same transaction.
+    const { error } = await supabase.rpc('update_offer_status', {
+      p_offer_id: offerId,
+      p_status: status,
+    });
     if (error) throw new Error(error.message);
-    await supabase.from('needs').update({ status: needStatus }).eq('id', data.need_id);
     return;
   }
   const offers = loadDemoOffers();
@@ -247,17 +254,45 @@ export async function updateOfferStatus(offerId: string, status: OfferStatus): P
   if (!offer) return;
   offer.status = status;
   saveDemoOffers(offers);
+  const need = loadDemoNeeds().find((n) => n.id === offer.need_id);
+  if (!need) return;
+  const needOffers = offers.filter((o) => o.need_id === offer.need_id);
   const needs = loadDemoNeeds().map((n) =>
-    n.id === offer.need_id ? { ...n, status: needStatus } : n,
+    n.id === offer.need_id ? { ...n, status: recomputeNeedStatus(n, needOffers) } : n,
   );
   saveDemoNeeds(needs);
 }
 
+// Same rule as the update_offer_status RPC: the need is delivered only
+// when the delivered quantity covers it, and it stays open while any
+// quantity is still uncommitted.
+function recomputeNeedStatus(need: Need, offers: Offer[]): NeedStatus {
+  if (need.status === 'closed') return 'closed';
+  const deliveredQty = offers
+    .filter((o) => o.status === 'delivered')
+    .reduce((sum, o) => sum + o.quantity, 0);
+  const totalQty = offers.reduce((sum, o) => sum + o.quantity, 0);
+  if (deliveredQty >= need.quantity) return 'delivered';
+  if (totalQty >= need.quantity && offers.some((o) => o.status === 'in_transit')) {
+    return 'in_transit';
+  }
+  if (totalQty >= need.quantity) return 'committed';
+  return 'open';
+}
+
 export async function confirmDelivery(needId: string): Promise<void> {
   if (isSupabaseConfigured && supabase) {
-    const { error } = await supabase.from('needs').update({ verified: true }).eq('id', needId);
+    // The RPC checks the caller posted the need and that at least one
+    // offer for it is delivered before marking it verified.
+    const { error } = await supabase.rpc('confirm_delivery', { p_need_id: needId });
     if (error) throw new Error(error.message);
     return;
+  }
+  const hasDelivered = loadDemoOffers().some(
+    (o) => o.need_id === needId && o.status === 'delivered',
+  );
+  if (!hasDelivered) {
+    throw new Error('Nothing delivered yet — the NGO has not marked any offer as delivered.');
   }
   const needs = loadDemoNeeds().map((n) => (n.id === needId ? { ...n, verified: true } : n));
   saveDemoNeeds(needs);
@@ -297,6 +332,18 @@ export function computeStats(areas: Area[], needs: Need[], offers: Offer[]): Imp
     needsDelivered,
     activeNgos,
   };
+}
+
+// Landing-page numbers. Live mode asks the public_stats RPC, which needs
+// no login and exposes no profile rows; demo mode computes the same
+// numbers from the local seed data.
+export async function fetchImpactStats(): Promise<ImpactStats> {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.rpc('public_stats');
+    if (error) throw new Error(error.message);
+    return data as ImpactStats;
+  }
+  return computeStats(loadDemoAreas(), loadDemoNeeds(), loadDemoOffers());
 }
 
 export async function fetchAllOffers(): Promise<Offer[]> {

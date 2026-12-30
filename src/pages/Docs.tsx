@@ -79,9 +79,11 @@ cp .env.example .env
 npm run dev`}
           </pre>
           <p>Supabase setup: create a free project, run <code>supabase/schema.sql</code> (tables
-          + RLS policies) in the SQL Editor, create the 4 demo users below (Authentication →
-          Add user, email confirm OFF), then run <code>supabase/seed.sql</code>. Enable Realtime
-          on <code>needs</code> and <code>offers</code> (Database → Replication).</p>
+          + RLS policies) in the SQL Editor, then run <code>supabase/rpc.sql</code> (the
+          commit / delivery / stats functions — offers are made only through these), create the
+          4 demo users below (Authentication → Add user, email confirm OFF), then run{' '}
+          <code>supabase/seed.sql</code>. Enable Realtime on <code>needs</code> and{' '}
+          <code>offers</code> (Database → Replication).</p>
           <p>
             Deploy: import the repo in Vercel, set <code>VITE_SUPABASE_URL</code> and{' '}
             <code>VITE_SUPABASE_ANON_KEY</code> as environment variables, deploy. Requirements:

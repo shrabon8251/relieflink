@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import AreaMap from '../components/AreaMap';
 import StatsBar from '../components/StatsBar';
-import { fetchAreas, fetchNeeds, fetchAllOffers, computeStats } from '../lib/data';
-import type { Area, Need, Offer } from '../lib/types';
+import { fetchAreas, fetchNeeds, fetchImpactStats } from '../lib/data';
+import type { Area, Need } from '../lib/types';
 import type { ImpactStats } from '../lib/data';
 
 export default function Landing() {
@@ -12,19 +12,19 @@ export default function Landing() {
   const [stats, setStats] = useState<ImpactStats | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // Stats, areas and needs load independently: if one fetch fails the
+  // others still render (a failed map fetch must not hide the numbers).
   useEffect(() => {
     let mounted = true;
-    Promise.all([fetchAreas(), fetchNeeds(), fetchAllOffers()])
-      .then(([a, n, o]: [Area[], Need[], Offer[]]) => {
+    Promise.allSettled([fetchAreas(), fetchNeeds(), fetchImpactStats()]).then(
+      ([a, n, s]) => {
         if (!mounted) return;
-        setAreas(a);
-        setNeeds(n);
-        setStats(computeStats(a, n, o));
+        if (a.status === 'fulfilled') setAreas(a.value);
+        if (n.status === 'fulfilled') setNeeds(n.value);
+        if (s.status === 'fulfilled') setStats(s.value);
         setLoading(false);
-      })
-      .catch(() => {
-        if (mounted) setLoading(false);
-      });
+      },
+    );
     return () => {
       mounted = false;
     };

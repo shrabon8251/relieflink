@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
@@ -46,9 +46,11 @@ export default function NeedCard({
   const canCommit =
     profile && (profile.role === 'ngo' || profile.role === 'donor') && need.status === 'open';
 
-  const myOffer = profile
-    ? (need.offers ?? []).find((o) => o.offered_by === profile.id)
-    : undefined;
+  // All of my offers on this need, not just the first one: a user can commit
+  // twice to the same need, and each offer advances on its own.
+  const myOffers = profile
+    ? (need.offers ?? []).filter((o) => o.offered_by === profile.id)
+    : [];
 
   const isPoster = profile && profile.id === need.posted_by;
   const awaitingConfirm = need.status === 'delivered' && !need.verified;
@@ -69,11 +71,10 @@ export default function NeedCard({
     }
   };
 
-  const handleAdvance = async (status: 'in_transit' | 'delivered') => {
-    if (!myOffer) return;
+  const handleAdvance = async (offerId: string, status: 'in_transit' | 'delivered') => {
     setBusy(true);
     try {
-      await updateOfferStatus(myOffer.id, status);
+      await updateOfferStatus(offerId, status);
       onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update the status.');
@@ -162,24 +163,30 @@ export default function NeedCard({
             Commit an offer
           </button>
         )}
-        {myOffer && myOffer.status === 'committed' && (
-          <button
-            onClick={() => handleAdvance('in_transit')}
-            disabled={busy}
-            className="rounded-lg bg-amber-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
-          >
-            Mark in transit
-          </button>
-        )}
-        {myOffer && myOffer.status === 'in_transit' && (
-          <button
-            onClick={() => handleAdvance('delivered')}
-            disabled={busy}
-            className="rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-          >
-            Mark delivered
-          </button>
-        )}
+        {myOffers.map((offer) => (
+          <Fragment key={offer.id}>
+            {offer.status === 'committed' && (
+              <button
+                onClick={() => handleAdvance(offer.id, 'in_transit')}
+                disabled={busy}
+                className="rounded-lg bg-amber-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+              >
+                Mark in transit
+                {myOffers.length > 1 ? ` (${offer.quantity.toLocaleString()} ${need.unit})` : ''}
+              </button>
+            )}
+            {offer.status === 'in_transit' && (
+              <button
+                onClick={() => handleAdvance(offer.id, 'delivered')}
+                disabled={busy}
+                className="rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                Mark delivered
+                {myOffers.length > 1 ? ` (${offer.quantity.toLocaleString()} ${need.unit})` : ''}
+              </button>
+            )}
+          </Fragment>
+        ))}
         {awaitingConfirm && isPoster && (
           <button
             onClick={handleConfirm}

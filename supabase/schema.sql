@@ -33,7 +33,7 @@ create table needs (
   posted_by uuid not null references profiles(id),
   category text not null check (category in ('food','water','medicine','shelter','boat','clothes')),
   item text not null,
-  quantity int not null,
+  quantity int not null check (quantity > 0),
   unit text not null,
   urgency text not null check (urgency in ('urgent','high','normal')),
   status text not null default 'open'
@@ -47,7 +47,7 @@ create table offers (
   need_id uuid not null references needs(id),
   offered_by uuid not null references profiles(id),
   org_name text not null,
-  quantity int not null,
+  quantity int not null check (quantity > 0),
   note text,
   status text not null default 'committed'
     check (status in ('committed','in_transit','delivered')),
@@ -60,6 +60,24 @@ alter table affected_areas enable row level security;
 alter table needs enable row level security;
 alter table offers enable row level security;
 
+-- Helper for admin checks: a SECURITY DEFINER function, so policies that
+-- call it do not need to read the profiles table themselves. That matters
+-- for anon: the profiles table is login-only, and a policy subquery that
+-- touches it fails the whole query with 42501 for logged-out visitors.
+create or replace function public.is_admin()
+returns boolean
+language sql
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'admin'
+  );
+$$;
+
+grant execute on function public.is_admin() to anon, authenticated;
+
 -- Public read for the landing page: anyone (even logged out) can SEE the
 -- numbers and the map. Writes stay login-only (see the policies below).
 create policy "read areas"    on affected_areas for select using (auth.role() in ('authenticated', 'anon'));
@@ -69,16 +87,22 @@ create policy "anyone can add an area" on affected_areas for insert
   with check (auth.role() = 'authenticated');
 create policy "read needs"    on needs           for select using (auth.role() in ('authenticated', 'anon'));
 create policy "read offers"   on offers          for select using (auth.role() in ('authenticated', 'anon'));
-create policy "read profiles" on profiles       for select using (auth.role() in ('authenticated', 'anon'));
+-- Profiles hold emails and phone numbers: login-only. The landing page
+-- gets its numbers from the public_stats() RPC instead.
+create policy "read profiles" on profiles       for select using (auth.role() = 'authenticated');
 
 -- Anyone can create their OWN profile row on signup, but nobody can
 -- give themselves the admin role that way.
 create policy "create own profile" on profiles for insert
   with check (auth.uid() = id and role <> 'admin');
 
--- A community member posts a need as themselves.
+-- A community member (or an admin) posts a need as themselves.
+-- NGOs and donors cannot post needs — they commit relief instead.
 create policy "post own need" on needs for insert
-  with check (auth.uid() = posted_by);
+  with check (
+    auth.uid() = posted_by
+    and (select role from profiles where id = auth.uid()) in ('community', 'admin')
+  );
 
 -- An NGO / donor updates only their own offer (in transit, delivered).
 create policy "update own offer" on offers for update
@@ -87,26 +111,20 @@ create policy "update own offer" on offers for update
 
 -- A need row is updated by its poster (confirming delivery) or by an admin
 -- (verifying / changing status). Nobody else may touch it.
+-- (is_admin() is used instead of a profiles subquery: anon cannot read
+-- profiles, and the subquery would fail their SELECTs with 42501.)
 create policy "admin or poster updates need" on needs for update
   using (
     auth.uid() = posted_by
-    or exists (select 1 from profiles where id = auth.uid() and role = 'admin')
+    or public.is_admin()
   )
   with check (
     auth.uid() = posted_by
-    or exists (select 1 from profiles where id = auth.uid() and role = 'admin')
+    or public.is_admin()
   );
 
-create policy "post need"   on needs  for insert with check (auth.uid() = posted_by);
-create policy "make offer"  on offers for insert with check (auth.uid() = offered_by);
-create policy "update own need"  on needs  for update using (auth.uid() = posted_by);
-
-create policy "admin areas" on affected_areas for all using (
-  (select role from profiles where id = auth.uid()) = 'admin'
-);
-create policy "admin needs" on needs for all using (
-  (select role from profiles where id = auth.uid()) = 'admin'
-);
+create policy "admin areas" on affected_areas for all using (public.is_admin());
+create policy "admin needs" on needs for all using (public.is_admin());
 
 -- Table-level grants: RLS policies alone are not enough. Without these,
 -- PostgREST (anon / authenticated roles) gets 42501 "permission denied
@@ -120,7 +138,7 @@ grant select, insert, update, delete on public.offers to authenticated;
 
 -- Public read for the landing page (logged-out visitors see the numbers).
 -- Writes stay authenticated-only: there is no anon INSERT/UPDATE/DELETE.
-grant select on public.profiles to anon;
+-- Profiles are NOT public (emails and phone numbers) — see public_stats().
 grant select on public.affected_areas to anon;
 grant select on public.needs to anon;
 grant select on public.offers to anon;
