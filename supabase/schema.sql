@@ -60,14 +60,16 @@ alter table affected_areas enable row level security;
 alter table needs enable row level security;
 alter table offers enable row level security;
 
-create policy "read areas"    on affected_areas for select using (auth.role() = 'authenticated');
+-- Public read for the landing page: anyone (even logged out) can SEE the
+-- numbers and the map. Writes stay login-only (see the policies below).
+create policy "read areas"    on affected_areas for select using (auth.role() in ('authenticated', 'anon'));
 -- Any logged-in user can report a NEW affected area (their own district,
 -- upazila, village) — locations are not limited to the seeded areas.
 create policy "anyone can add an area" on affected_areas for insert
   with check (auth.role() = 'authenticated');
-create policy "read needs"    on needs           for select using (auth.role() = 'authenticated');
-create policy "read offers"   on offers          for select using (auth.role() = 'authenticated');
-create policy "read profiles" on profiles       for select using (auth.role() = 'authenticated');
+create policy "read needs"    on needs           for select using (auth.role() in ('authenticated', 'anon'));
+create policy "read offers"   on offers          for select using (auth.role() in ('authenticated', 'anon'));
+create policy "read profiles" on profiles       for select using (auth.role() in ('authenticated', 'anon'));
 
 -- Anyone can create their OWN profile row on signup, but nobody can
 -- give themselves the admin role that way.
@@ -115,3 +117,10 @@ grant select, insert, update, delete on public.profiles to authenticated;
 grant select, insert, update, delete on public.affected_areas to authenticated;
 grant select, insert, update, delete on public.needs to authenticated;
 grant select, insert, update, delete on public.offers to authenticated;
+
+-- Public read for the landing page (logged-out visitors see the numbers).
+-- Writes stay authenticated-only: there is no anon INSERT/UPDATE/DELETE.
+grant select on public.profiles to anon;
+grant select on public.affected_areas to anon;
+grant select on public.needs to anon;
+grant select on public.offers to anon;
