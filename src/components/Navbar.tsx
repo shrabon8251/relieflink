@@ -12,8 +12,18 @@ export default function Navbar() {
     navigate('/');
   };
 
+  // z-[1100] + solid bg-white (not bg-white/95 backdrop-blur): Leaflet's
+  // panes paint at z-index 200 (tiles) to 1000 (controls) in the root
+  // stacking context — .leaflet-container creates none of its own — so the
+  // old z-50 navbar was painted OVER by the map whenever the map scrolled
+  // under it, and the navbar vanished (landing screenshot 2026-12-31:
+  // map flush with the viewport top, no navbar). 1100 clears Leaflet's
+  // max (1000). Solid white, not translucent blur: text sliding under the
+  // navbar used to show through as a smeared ghost, which is what made the
+  // map heading ("Bangladesh — where help is needed") look cut in half as
+  // it passed the navbar's bottom edge; with a solid bar it hides cleanly.
   return (
-    <header className="sticky top-0 z-50 border-b border-stone-200 bg-white/95 backdrop-blur">
+    <header className="sticky top-0 z-[1100] border-b border-stone-200 bg-white">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
         <Link to="/" className="flex items-center gap-2">
           <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-700 text-lg font-bold text-white">
