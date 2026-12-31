@@ -16,6 +16,7 @@ export const DEMO_AREAS: Area[] = [
 export const DEMO_PROFILES: Profile[] = [
   { id: 'demo-admin', email: 'admin@relieflink.demo', name: 'ReliefLink Admin', role: 'admin', org_name: 'ReliefLink', phone: null, district: 'Dhaka' },
   { id: 'demo-ngo', email: 'ngo@relieflink.demo', name: 'Feni Relief Foundation', role: 'ngo', org_name: 'Feni Relief Foundation', phone: null, district: 'Feni' },
+  { id: 'demo-ngo2', email: 'ngo2@relieflink.demo', name: 'Khulna Relief Foundation', role: 'ngo', org_name: 'Khulna Relief Foundation', phone: null, district: 'Khulna' },
   { id: 'demo-community', email: 'community@relieflink.demo', name: 'Rahim Uddin', role: 'community', org_name: null, phone: null, district: 'Feni' },
   { id: 'demo-donor', email: 'donor@relieflink.demo', name: 'Tanvir Hasan', role: 'donor', org_name: null, phone: null, district: 'Dhaka' },
 ];
@@ -23,8 +24,9 @@ export const DEMO_PROFILES: Profile[] = [
 export const DEMO_ACCOUNTS: { email: string; password: string; profile: Profile }[] = [
   { email: 'admin@relieflink.demo', password: 'Admin@1234', profile: DEMO_PROFILES[0] },
   { email: 'ngo@relieflink.demo', password: 'Ngo@1234', profile: DEMO_PROFILES[1] },
-  { email: 'community@relieflink.demo', password: 'Community@1234', profile: DEMO_PROFILES[2] },
-  { email: 'donor@relieflink.demo', password: 'Donor@1234', profile: DEMO_PROFILES[3] },
+  { email: 'ngo2@relieflink.demo', password: 'Ngo@1234', profile: DEMO_PROFILES[2] },
+  { email: 'community@relieflink.demo', password: 'Community@1234', profile: DEMO_PROFILES[3] },
+  { email: 'donor@relieflink.demo', password: 'Donor@1234', profile: DEMO_PROFILES[4] },
 ];
 
 export const DEMO_NEEDS: Need[] = [
