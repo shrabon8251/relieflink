@@ -1,4 +1,6 @@
-import { BrowserRouter, HashRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, HashRouter, Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+
+import { useEffect, useRef } from 'react';
 
 // The downloadable single-file preview runs from file://, where the
 // browser history API is unavailable — it uses hash routing instead.
@@ -14,23 +16,30 @@ import AreaDetail from './pages/AreaDetail';
 import PostNeed from './pages/PostNeed';
 import Profile from './pages/Profile';
 import Admin from './pages/Admin';
+import Impact from './pages/Impact';
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { profile, loading } = useAuth();
+  const location = useLocation();
   if (loading) {
     return <p className="mx-auto max-w-6xl px-4 py-12 text-sm text-stone-500">Loading…</p>;
   }
-  if (!profile) return <Navigate to="/login" replace />;
+  // BUG 14: remember where the user was headed, so login can send them
+  // back instead of dropping them on the dashboard.
+  if (!profile) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
   return <>{children}</>;
 }
 
 function RequireAdmin({ children }: { children: ReactNode }) {
   const { profile, loading } = useAuth();
+  const location = useLocation();
   if (loading) {
     return <p className="mx-auto max-w-6xl px-4 py-12 text-sm text-stone-500">Loading…</p>;
   }
-  if (!profile) return <Navigate to="/login" replace />;
-  if (profile.role !== 'admin') return <Navigate to="/dashboard" replace />;
+  if (!profile) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  // BUG 14: wrong-role bounces used to be silent — the Dashboard shows
+  // the reason from location state (banner already added to Dashboard).
+  if (profile.role !== 'admin') return <Navigate to="/dashboard" replace state={{ notice: 'You need an admin account to open that page.' }} />;
   return <>{children}</>;
 }
 
@@ -39,11 +48,12 @@ function RequireAdmin({ children }: { children: ReactNode }) {
 // needs. The server enforces the same rule (RLS "post own need").
 function RequireCommunity({ children }: { children: ReactNode }) {
   const { profile, loading } = useAuth();
+  const location = useLocation();
   if (loading) {
     return <p className="mx-auto max-w-6xl px-4 py-12 text-sm text-stone-500">Loading…</p>;
   }
-  if (!profile) return <Navigate to="/login" replace />;
-  if (profile.role !== 'community') return <Navigate to="/dashboard" replace />;
+  if (!profile) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  if (profile.role !== 'community') return <Navigate to="/dashboard" replace state={{ notice: 'Only community members can post a need.' }} />;
   return <>{children}</>;
 }
 
@@ -53,10 +63,22 @@ function RequireCommunity({ children }: { children: ReactNode }) {
 // the dashboard instead, the same way the other guards redirect.
 function RequireGuest({ children }: { children: ReactNode }) {
   const { profile, loading } = useAuth();
+  const location = useLocation();
   if (loading) {
     return <p className="mx-auto max-w-6xl px-4 py-12 text-sm text-stone-500">Loading…</p>;
   }
-  if (profile) return <Navigate to="/dashboard" replace />;
+  if (profile) {
+    // BUG 14: send the user back where they were headed (the guards pass
+    // state.from when they bounce a logged-out user to /login). This runs
+    // in render as soon as the profile lands — no delayed navigate in
+    // Login.handleSubmit, so the BUG-V35 late-navigate race cannot come
+    // back: there is no stale callback that can fire after the user has
+    // already moved on. Without a `from`, fall back to the dashboard and
+    // say why (a signed-in user opening /login directly).
+    const from = (location.state as { from?: string } | null)?.from;
+    if (from) return <Navigate to={from} replace />;
+    return <Navigate to="/dashboard" replace state={{ notice: 'You are already logged in.' }} />;
+  }
   return <>{children}</>;
 }
 
@@ -88,15 +110,43 @@ function NotFound() {
   );
 }
 
+// Scroll restoration + legacy hash links, both inside the Router.
+// 1. Scroll to top on every route change: each page is long, and without
+//    this, opening /impact from the bottom of the Dashboard keeps the old
+//    scroll position.
+// 2. Legacy hash links (#/dashboard, #/areas/…) from the old HashRouter
+//    build land on Home under BrowserRouter, which ignores the hash.
+//    Redirect them once to the plain path instead of silently showing Home.
+function RouteEffects() {
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const hashRedirected = useRef(false);
+
+  useEffect(() => {
+    if (!hashRedirected.current && window.location.hash.startsWith('#/')) {
+      hashRedirected.current = true;
+      navigate(window.location.hash.slice(1), { replace: true });
+    }
+  }, [navigate]);
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+
+  return null;
+}
+
 export default function App() {
   return (
     <AuthProvider>
       <Router>
+        <RouteEffects />
         <div className="flex min-h-screen flex-col">
           <Navbar />
           <main className="flex-1">
             <Routes>
               <Route path="/" element={<Landing />} />
+              <Route path="/impact" element={<Impact />} />
               <Route
                 path="/login"
                 element={
