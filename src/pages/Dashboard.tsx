@@ -4,7 +4,8 @@ import AreaMap from '../components/AreaMap';
 import NeedCard from '../components/NeedCard';
 import StatsBar from '../components/StatsBar';
 import { fetchAreas, fetchNeeds, fetchAllOffers, computeStats } from '../lib/data';
-import { topPriorities, leastCoveredAreas } from '../lib/priority';
+import { areaCoverage, leastCoveredAreas, remainingQty } from '../lib/priority';
+import { topNeeds } from '../lib/fairshare';
 import type { Area, Need, Offer, NeedCategory, NeedStatus, Urgency } from '../lib/types';
 import { areaLabel } from '../lib/types';
 import type { ImpactStats } from '../lib/data';
@@ -106,7 +107,21 @@ export default function Dashboard() {
     [areas, needs, offers],
   );
 
-  const priorities = useMemo(() => topPriorities(needs, areas, 3), [needs, areas]);
+  // FairShare: per-area coverage fraction (matched / total needs) feeds
+  // the score — a 0%-covered area adds 10 points, a 100%-covered area 0.
+  const coverageByAreaId = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const a of areas) {
+      const c = areaCoverage(a.id, needs);
+      map[a.id] = c.total ? c.matched / c.total : 0;
+    }
+    return map;
+  }, [areas, needs]);
+
+  const priorities = useMemo(
+    () => topNeeds(needs, areas, coverageByAreaId, 3),
+    [needs, areas, coverageByAreaId],
+  );
 
   const coverageGap = useMemo(
     () => leastCoveredAreas(areas, needs, 3),
@@ -184,18 +199,44 @@ export default function Dashboard() {
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5">
           <h2 className="text-lg font-bold text-emerald-900">Where help is needed most</h2>
           <p className="text-xs text-emerald-800">
-            Ranked by severity, urgency and families affected — no AI, just the numbers.
+            Ranked by the FairShare score (out of 110) — severity, urgency, families,
+            still-needed, days unmet and area coverage. No AI, just the numbers.
           </p>
           <ol className="mt-3 space-y-2">
             {priorities.map((p, i) => (
               <li key={p.need.id} className="rounded-lg bg-white p-3 text-sm shadow-sm">
-                <span className="font-bold text-stone-900">
-                  {i + 1}. {p.need.item}
-                </span>
+                <div className="flex items-start justify-between gap-2">
+                  <span className="font-bold text-stone-900">
+                    {i + 1}. {p.need.item}
+                  </span>
+                  <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-800">
+                    Score {p.score.toFixed(1)} / 110
+                  </span>
+                </div>
                 <span className="block text-stone-600">
                   {p.need.area ? areaLabel(p.need.area) : ''} ·{' '}
-                  {p.reason}
+                  {remainingQty(p.need).toLocaleString()} of {p.need.quantity.toLocaleString()}{' '}
+                  {p.need.unit} still needed
                 </span>
+                <details className="mt-1">
+                  <summary className="cursor-pointer text-xs font-semibold text-emerald-700 hover:underline">
+                    Why this rank?
+                  </summary>
+                  <ul className="mt-1 space-y-0.5 text-xs text-stone-600">
+                    {p.breakdown.map((b) => (
+                      <li key={b.label} className="flex justify-between gap-2">
+                        <span>{b.label}</span>
+                        <span className="font-semibold text-stone-800">
+                          {b.points.toFixed(1)} pts
+                        </span>
+                      </li>
+                    ))}
+                    <li className="flex justify-between gap-2 border-t border-stone-200 pt-0.5 font-bold text-stone-900">
+                      <span>Total</span>
+                      <span>{p.score.toFixed(1)} / 110</span>
+                    </li>
+                  </ul>
+                </details>
               </li>
             ))}
             {loading ? (
