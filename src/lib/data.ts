@@ -302,7 +302,10 @@ export async function updateOfferStatus(offerId: string, status: OfferStatus): P
 // Same rule as the update_offer_status RPC: the need is delivered only
 // when the delivered quantity covers it, and it stays open while any
 // quantity is still uncommitted.
-function recomputeNeedStatus(need: Need, offers: Offer[]): NeedStatus {
+// Exported so Admin Reopen can use the same rule instead of blindly
+// writing 'open' (BUG-V33): a fully delivered + verified need reopened
+// must come back as 'delivered', not 'open'.
+export function recomputeNeedStatus(need: Need, offers: Offer[]): NeedStatus {
   if (need.status === 'closed') return 'closed';
   const deliveredQty = offers
     .filter((o) => o.status === 'delivered')
@@ -368,8 +371,11 @@ export interface ImpactStats {
 export function computeStats(areas: Area[], needs: Need[], offers: Offer[]): ImpactStats {
   const familiesAffected = areas.reduce((sum, a) => sum + a.families_affected, 0);
   const needsOpen = needs.filter((n) => n.status === 'open').length;
-  const needsMatched = needs.filter((n) =>
-    n.status === 'committed' || n.status === 'in_transit' || n.status === 'delivered',
+  const needsMatched = needs.filter(
+    (n) =>
+      n.status === 'committed' ||
+      n.status === 'in_transit' ||
+      n.status === 'delivered',
   ).length;
   const needsDelivered = needs.filter((n) => n.status === 'delivered').length;
   const activeNgos = new Set(offers.map((o) => o.org_name)).size;

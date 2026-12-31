@@ -1,12 +1,11 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import type { Role } from '../lib/types';
 
 export default function Register() {
   const { signUp } = useAuth();
-  const navigate = useNavigate();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -31,7 +30,11 @@ export default function Register() {
       setNotice('Account created — check your email for the confirmation link, then log in.');
       return;
     }
-    navigate('/dashboard');
+    // No navigate here on purpose (BUG-V35, same shape as Login): signUp
+    // sets the profile before it returns, and RequireGuest already
+    // redirects a signed-in user to /dashboard as soon as the profile
+    // lands. A navigate here could fire after the user has already moved
+    // on (e.g. to /admin) and yank them back to /dashboard.
   };
 
   return (

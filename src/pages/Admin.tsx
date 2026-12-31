@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { fetchAreas, fetchNeeds, fetchAllOffers, computeStats, updateNeedStatus } from '../lib/data';
+import { fetchAreas, fetchNeeds, fetchAllOffers, computeStats, updateNeedStatus, recomputeNeedStatus } from '../lib/data';
 import { areaCoverage } from '../lib/priority';
 import type { Area, Need, Offer } from '../lib/types';
 import { CATEGORY_LABELS, DISASTER_LABELS, STATUS_LABELS } from '../lib/types';
@@ -93,7 +93,20 @@ export default function Admin() {
     }
     setBusyId(need.id);
     try {
-      await updateNeedStatus(need.id, need.status === 'closed' ? 'open' : 'closed');
+      // BUG-V33: Reopen must recompute the status from the need's offers
+      // instead of blindly writing 'open' — a fully delivered + verified
+      // need reopened must come back as 'delivered', a fully committed one
+      // as 'committed'. Same rule the update_offer_status RPC and the demo
+      // offer flow already use (recomputeNeedStatus). The need is passed
+      // with status 'open' because recompute treats 'closed' as terminal
+      // and would return 'closed' for the need being reopened. Close is
+      // unchanged: 'closed' is the intended terminal admin state.
+      // updateNeedStatus only writes { status }, so verified is preserved.
+      const target =
+        need.status === 'closed'
+          ? recomputeNeedStatus({ ...need, status: 'open' }, need.offers ?? [])
+          : 'closed';
+      await updateNeedStatus(need.id, target);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update the need.');
@@ -215,13 +228,28 @@ export default function Admin() {
 
       <h2 className="mt-8 text-xl font-bold text-stone-900">All offers</h2>
       <div className="mt-3 space-y-2">
-        {offers.map((o) => (
-          <p key={o.id} className="rounded-xl border border-stone-200 bg-white p-4 text-sm text-stone-600 shadow-sm">
-            <span className="font-semibold text-stone-900">{o.org_name}</span> —{' '}
-            {o.quantity.toLocaleString()} units · <span className="capitalize">{o.status.replace('_', ' ')}</span>
-            {o.note ? ` — ${o.note}` : ''}
-          </p>
-        ))}
+        {offers.map((o) => {
+          // BUG-12-01: the list used to hardcode "units" for every quantity
+          // and never named the need, so rows for different needs (and
+          // different units) were indistinguishable. Join each offer to its
+          // need and show the need's own unit + title.
+          const need = needs.find((n) => n.id === o.need_id);
+          return (
+            <p key={o.id} className="rounded-xl border border-stone-200 bg-white p-4 text-sm text-stone-600 shadow-sm">
+              <span className="font-semibold text-stone-900">{o.org_name}</span> —{' '}
+              {o.quantity.toLocaleString()} {need ? need.unit : 'units'}
+              {need ? (
+                <>
+                  {' '}for &ldquo;{need.item}&rdquo;
+                </>
+              ) : (
+                ' · need not found'
+              )}{' '}
+              · <span className="capitalize">{o.status.replace('_', ' ')}</span>
+              {o.note ? ` — ${o.note}` : ''}
+            </p>
+          );
+        })}
         {offers.length === 0 && (
           <p className="text-sm text-stone-500">No offers yet.</p>
         )}
