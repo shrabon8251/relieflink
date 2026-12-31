@@ -28,8 +28,8 @@ export default function Register() {
       setError('Please enter your name.');
       return;
     }
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters.');
       return;
     }
     if (password !== confirmPassword) {
@@ -48,7 +48,7 @@ export default function Register() {
       return;
     }
     if (result.needsEmailConfirmation) {
-      setNotice('Account created — check your email for the confirmation link, then log in.');
+      setNotice('If this email is new, a confirmation link has been sent — check your inbox, then log in.');
       return;
     }
     // No navigate here on purpose (BUG-V35, same shape as Login): signUp
@@ -93,11 +93,11 @@ export default function Register() {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
-            minLength={6}
+            minLength={8}
             required
           />
           <span className="mt-1 block text-xs text-stone-500">
-            At least 6 characters.
+            At least 8 characters.
           </span>
         </label>
         <label className="block">
@@ -107,7 +107,7 @@ export default function Register() {
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
             className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
-            minLength={6}
+            minLength={8}
             required
           />
         </label>
