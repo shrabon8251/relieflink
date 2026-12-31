@@ -11,6 +11,7 @@ import { AuthProvider, useAuth } from './lib/auth';
 import Landing from './pages/Landing';
 import Login from './pages/Login';
 import Register from './pages/Register';
+import ResetPassword from './pages/ResetPassword';
 import Dashboard from './pages/Dashboard';
 import AreaDetail from './pages/AreaDetail';
 import PostNeed from './pages/PostNeed';
@@ -121,17 +122,24 @@ function NotFound() {
 // 2. Legacy hash links (#/dashboard, #/areas/…) from the old HashRouter
 //    build land on Home under BrowserRouter, which ignores the hash.
 //    Redirect them once to the plain path instead of silently showing Home.
+// 3. Recovery links (#access_token=…&type=recovery) can land on any page
+//    when Supabase redirects to the Site URL instead of /reset-password.
+//    Send them to /reset-password; the hash is already consumed by the
+//    Supabase client at startup, so getSession() still finds the session.
 function RouteEffects() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const hashRedirected = useRef(false);
 
   useEffect(() => {
+    if (window.location.hash.includes('type=recovery') && pathname !== '/reset-password') {
+      navigate('/reset-password', { replace: true });
+    }
     if (!hashRedirected.current && window.location.hash.startsWith('#/')) {
       hashRedirected.current = true;
       navigate(window.location.hash.slice(1), { replace: true });
     }
-  }, [navigate]);
+  }, [navigate, pathname]);
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -165,6 +173,14 @@ export default function App() {
                 element={
                   <RequireGuest>
                     <Register />
+                  </RequireGuest>
+                }
+              />
+              <Route
+                path="/reset-password"
+                element={
+                  <RequireGuest>
+                    <ResetPassword />
                   </RequireGuest>
                 }
               />

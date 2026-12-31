@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import DemoCredentials from '../components/DemoCredentials';
 import { useAuth } from '../lib/auth';
 
@@ -21,9 +21,12 @@ export default function Login() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // BUG 26: show-password toggle only. Forgot-password is a separate
-  // feature (reset email + reset route) — post-submission.
+  // BUG 26: show-password toggle only (the toggle itself). The full
+  // forgot-password flow lives on /reset-password.
   const [showPassword, setShowPassword] = useState(false);
+  // A notice carried in from the password reset (or another page).
+  const location = useLocation();
+  const resetNotice = (location.state as { notice?: string } | null)?.notice ?? null;
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [lockouts, setLockouts] = useState(0);
   const [lockedUntil, setLockedUntil] = useState<number | null>(null);
@@ -124,6 +127,12 @@ export default function Login() {
             </button>
           </span>
         </label>
+        <p className="text-right text-sm">
+          <Link to="/reset-password" className="font-semibold text-emerald-700">
+            Forgot password?
+          </Link>
+        </p>
+        {resetNotice && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{resetNotice}</p>}
         {error && <p className="text-sm text-red-600">{error}</p>}
         {locked && (
           <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800">
