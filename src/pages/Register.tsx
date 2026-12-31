@@ -16,6 +16,10 @@ export default function Register() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // BUG 26: show-password toggles, mirroring Login's pattern exactly —
+  // one toggle per password field, independent of each other.
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -88,28 +92,48 @@ export default function Register() {
         </label>
         <label className="block">
           <span className="text-sm font-semibold text-stone-700">Password</span>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
-            minLength={8}
-            required
-          />
+          <span className="relative mt-1 block">
+            <input
+              type={showPassword ? 'text' : 'password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full rounded-lg border border-stone-300 px-3 py-2 pr-16 text-sm"
+              minLength={8}
+              required
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              className="absolute inset-y-0 right-0 px-3 text-sm font-medium text-emerald-700 hover:text-emerald-800"
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+            >
+              {showPassword ? 'Hide' : 'Show'}
+            </button>
+          </span>
           <span className="mt-1 block text-xs text-stone-500">
             At least 8 characters.
           </span>
         </label>
         <label className="block">
           <span className="text-sm font-semibold text-stone-700">Confirm password</span>
-          <input
-            type="password"
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
-            minLength={8}
-            required
-          />
+          <span className="relative mt-1 block">
+            <input
+              type={showConfirmPassword ? 'text' : 'password'}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              className="w-full rounded-lg border border-stone-300 px-3 py-2 pr-16 text-sm"
+              minLength={8}
+              required
+            />
+            <button
+              type="button"
+              onClick={() => setShowConfirmPassword((v) => !v)}
+              className="absolute inset-y-0 right-0 px-3 text-sm font-medium text-emerald-700 hover:text-emerald-800"
+              aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+            >
+              {showConfirmPassword ? 'Hide' : 'Show'}
+            </button>
+          </span>
         </label>
         <label className="block">
           <span className="text-sm font-semibold text-stone-700">I am joining as</span>

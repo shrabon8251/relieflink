@@ -24,7 +24,7 @@ export default function Navbar() {
           </span>
         </Link>
 
-        <nav className="flex items-center gap-5 text-sm font-medium text-stone-600">
+        <nav className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-medium text-stone-600 sm:gap-x-5">
           <Link to="/" className="hover:text-emerald-700">Home</Link>
           <Link to="/impact" className="hover:text-emerald-700">Impact</Link>
           <Link to="/dashboard" className="hover:text-emerald-700">Dashboard</Link>
