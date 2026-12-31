@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { fetchAreas, fetchNeeds, fetchAllOffers, computeStats, updateNeedStatus, recomputeNeedStatus } from '../lib/data';
+import { Link } from 'react-router-dom';
+import { useAuth } from '../lib/auth';
+import { fetchAreas, fetchNeeds, fetchAllOffers, computeStats, updateNeedStatus, recomputeNeedStatus, clearDispute } from '../lib/data';
 import { areaCoverage } from '../lib/priority';
 import type { Area, Need, Offer } from '../lib/types';
 import { CATEGORY_LABELS, DISASTER_LABELS, STATUS_LABELS } from '../lib/types';
 
 export default function Admin() {
+  const { profile } = useAuth();
   const [areas, setAreas] = useState<Area[]>([]);
   const [needs, setNeeds] = useState<Need[]>([]);
   const [offers, setOffers] = useState<Offer[]>([]);
@@ -62,12 +65,14 @@ export default function Admin() {
   const handleClose = async (need: Need) => {
     // Closing a need that still has unmet demand, or delivered-but-unverified
     // offers, silently bypasses both: the remaining demand leaves the open
-    // board, and the delivered items can no longer be community-verified
-    // while the need is closed (confirmation needs status 'delivered' —
-    // BUG-V20). So ask first and spell out what closing gives up. This is
-    // a safeguard, not a block — admins legitimately close duplicates or
-    // needs resolved outside the platform, and a fully verified need or a
-    // need with no offers at all needs no extra warning.
+    // board, and a delivery the community has not confirmed yet stops
+    // showing as outstanding. So ask first and spell out what closing
+    // gives up. This is a safeguard, not a block — admins legitimately
+    // close duplicates or needs resolved outside the platform, and a
+    // fully verified need or a need with no offers at all needs no extra
+    // warning. (Per-offer confirmation still works on a closed need's
+    // delivered offers — closing does not block it — but the need itself
+    // leaves the open board, so the poster may never get to it.)
     if (need.status !== 'closed') {
       const needOffers = need.offers ?? [];
       const remaining =
@@ -86,7 +91,7 @@ export default function Admin() {
           );
         }
         const ok = window.confirm(
-          `Close "${need.item}"? ${reasons.join('; ')}. Closing hides the remaining demand from the board, and delivered items cannot be verified while the need is closed. You can reopen it later.`,
+          `Close "${need.item}"? ${reasons.join('; ')}. Closing hides the remaining demand from the board. You can reopen it later.`,
         );
         if (!ok) return;
       }
@@ -110,6 +115,21 @@ export default function Admin() {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update the need.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  // A disputed offer stays disputed until an admin clears it — only
+  // then can the poster confirm it (or report it missing again).
+  const handleClearDispute = async (offer: Offer) => {
+    if (!profile) return;
+    setBusyId(offer.id);
+    try {
+      await clearDispute(offer.id, profile);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not clear the dispute.');
     } finally {
       setBusyId(null);
     }
@@ -235,19 +255,45 @@ export default function Admin() {
           // need and show the need's own unit + title.
           const need = needs.find((n) => n.id === o.need_id);
           return (
-            <p key={o.id} className="rounded-xl border border-stone-200 bg-white p-4 text-sm text-stone-600 shadow-sm">
-              <span className="font-semibold text-stone-900">{o.org_name}</span> —{' '}
-              {o.quantity.toLocaleString()} {need ? need.unit : 'units'}
-              {need ? (
-                <>
-                  {' '}for &ldquo;{need.item}&rdquo;
-                </>
-              ) : (
-                ' · need not found'
-              )}{' '}
-              · <span className="capitalize">{o.status.replace('_', ' ')}</span>
-              {o.note ? ` — ${o.note}` : ''}
-            </p>
+            <div key={o.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-white p-4 text-sm text-stone-600 shadow-sm">
+              <p>
+                <Link
+                  to={`/profile/${o.offered_by}`}
+                  className="font-semibold text-stone-900 hover:text-emerald-700 hover:underline"
+                >
+                  {o.org_name}
+                </Link>{' '}
+                — {o.quantity.toLocaleString()} {need ? need.unit : 'units'}
+                {need ? (
+                  <>
+                    {' '}for &ldquo;{need.item}&rdquo;
+                  </>
+                ) : (
+                  ' · need not found'
+                )}{' '}
+                · <span className="capitalize">{o.status.replace('_', ' ')}</span>
+                {o.note ? ` — ${o.note}` : ''}
+                {o.confirmed && (
+                  <span className="ml-1.5 rounded-full bg-emerald-700 px-2 py-0.5 text-xs font-semibold text-white">
+                    ✓ Received
+                  </span>
+                )}
+                {o.dispute_reason && (
+                  <span className="ml-1.5 rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800">
+                    Disputed: {o.dispute_reason}
+                  </span>
+                )}
+              </p>
+              {o.dispute_reason && (
+                <button
+                  onClick={() => handleClearDispute(o)}
+                  disabled={busyId === o.id}
+                  className="rounded-lg border border-red-300 px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                >
+                  Clear dispute
+                </button>
+              )}
+            </div>
           );
         })}
         {offers.length === 0 && (

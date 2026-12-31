@@ -43,6 +43,12 @@ export default function Navbar() {
                   {profile.role}
                 </span>
               </span>
+              <Link
+                to="/profile"
+                className="text-sm font-medium text-stone-600 hover:text-emerald-700"
+              >
+                Profile
+              </Link>
               {profile.role === 'admin' && (
                 <Link
                   to="/admin"

@@ -9,6 +9,9 @@ create table profiles (
   org_name text,
   phone text,
   district text,
+  -- Short description of the NGO / community, edited on the /profile
+  -- page (migrate-v06). Shown on the public profile view.
+  about text,
   created_at timestamptz default now()
 );
 
@@ -51,6 +54,11 @@ create table offers (
   note text,
   status text not null default 'committed'
     check (status in ('committed','in_transit','delivered')),
+  -- Per-offer delivery confirmation (migrate-v05): the poster confirms
+  -- each delivered offer separately. A disputed offer records why it
+  -- never arrived; it cannot be confirmed until an admin clears it.
+  confirmed boolean not null default false,
+  dispute_reason text,
   created_at timestamptz default now()
 );
 
@@ -128,11 +136,23 @@ create policy "anyone can add an area" on affected_areas for insert
   with check (auth.role() = 'authenticated');
 create policy "read needs"    on needs           for select using (auth.role() in ('authenticated', 'anon'));
 create policy "read offers"   on offers          for select using (auth.role() in ('authenticated', 'anon'));
--- Profiles hold emails and phone numbers: each user reads only their own
--- row (admins may read any). The landing page gets its numbers from the
--- public_stats() RPC instead.
+-- Profiles are visible to other LOGGED-IN users (public profile view,
+-- migrate-v06): name, org, role, district, phone and about. Logged-out
+-- visitors still get nothing — there is no anon policy, and the landing
+-- page gets its numbers from the public_stats() RPC instead.
 create policy "read profiles" on profiles for select
-  using (auth.uid() = id or public.is_admin());
+  using (auth.role() = 'authenticated');
+
+-- A user edits their own profile (name, org, phone, district, about).
+-- The with check requires the role to stay what it already is, so
+-- nobody can promote themselves to admin (or switch roles) through a
+-- direct update — the app only ever sends the five editable fields.
+create policy "update own profile" on profiles for update
+  using (auth.uid() = id)
+  with check (
+    auth.uid() = id
+    and role = (select role from public.profiles where id = auth.uid())
+  );
 
 -- Anyone can create their OWN profile row on signup, but nobody can
 -- give themselves the admin role that way.
@@ -152,14 +172,21 @@ create policy "post own need" on needs for insert
     and verified = false
   );
 
--- Offers change only through the update_offer_status RPC (in transit,
--- delivered). There is no UPDATE policy on offers, so a direct update —
--- changing quantity, need or owner — is blocked by RLS.
+-- Offers change through the update_offer_status / confirm_offer /
+-- dispute_offer RPCs (in transit, delivered, confirmed, disputed).
+-- There is no general UPDATE policy on offers, so a direct update —
+-- changing quantity, need or owner — is blocked by RLS. The one
+-- exception is the admin-only policy below, which exists only so an
+-- admin can clear a dispute (dispute_reason back to null).
+create policy "admin offers update" on public.offers for update
+  using (public.is_admin())
+  with check (public.is_admin());
 
--- Needs change only through the RPCs (confirm_delivery) or an admin
--- (the "admin needs" policy below). The poster has no direct UPDATE on
--- needs, so verified, status and quantity cannot be faked with a direct
--- update — including lowering the quantity below what is already committed.
+-- Needs change through the RPCs (confirm_offer / dispute_offer set
+-- verified) or an admin (the "admin needs" policy below). The poster
+-- has no direct UPDATE on needs, so verified, status and quantity
+-- cannot be faked with a direct update — including lowering the
+-- quantity below what is already committed.
 
 -- Admins manage needs (close/reopen, delete) but cannot INSERT them:
 -- posting is Community-only ("post own need" above), and RLS policies are

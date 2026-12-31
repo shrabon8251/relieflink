@@ -1,5 +1,5 @@
 import { supabase, isSupabaseConfigured } from './supabase';
-import { DEMO_AREAS, DEMO_NEEDS, DEMO_OFFERS } from './demoData';
+import { DEMO_AREAS, DEMO_NEEDS, DEMO_OFFERS, DEMO_PROFILES } from './demoData';
 import type { Area, Need, Offer, NeedStatus, OfferStatus, Profile } from './types';
 
 // All data access lives here. Live Supabase when configured,
@@ -8,6 +8,38 @@ import type { Area, Need, Offer, NeedStatus, OfferStatus, Profile } from './type
 const LS_AREAS = 'rl_demo_areas';
 const LS_NEEDS = 'rl_demo_needs';
 const LS_OFFERS = 'rl_demo_offers';
+// Same key the auth provider stores the demo session under — the
+// profile page updates this copy in demo mode.
+const LS_SESSION = 'rl_demo_session';
+// Demo-mode profile edits persist across logouts in their own store:
+// the session key is wiped on logout, so edits kept only there would
+// vanish on the next login and the phone gate would fire again for a
+// user who already added a number. Live mode does not have this gap —
+// sign-in re-reads the profile row from the database.
+const LS_DEMO_PROFILES = 'rl_demo_profiles';
+
+// Read a demo-mode edited profile by id (null when never edited).
+export function getDemoProfile(id: string): Profile | null {
+  try {
+    const raw = localStorage.getItem(LS_DEMO_PROFILES);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, Profile>;
+    return map[id] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function saveDemoProfile(profile: Profile): void {
+  try {
+    const raw = localStorage.getItem(LS_DEMO_PROFILES);
+    const map = raw ? (JSON.parse(raw) as Record<string, Profile>) : {};
+    map[profile.id] = profile;
+    localStorage.setItem(LS_DEMO_PROFILES, JSON.stringify(map));
+  } catch {
+    // Storage unavailable — the session copy still works until logout.
+  }
+}
 
 function loadDemoAreas(): Area[] {
   try {
@@ -156,6 +188,14 @@ export async function postNeed(input: NewNeedInput, profile: Profile): Promise<N
   if (profile.role !== 'community') {
     throw new Error('Only community accounts can post a need.');
   }
+  // Contact-number gate: nobody can ask for relief without a way to be
+  // reached. The UI redirects to /profile first; this throw is the
+  // backstop (and the only enforcement in demo mode, where there is no
+  // RLS). Note honestly: the live RPCs do not check phone, so this is
+  // app-level enforcement — a direct API caller could bypass it.
+  if (!profile.phone || !profile.phone.trim()) {
+    throw new Error('Add your contact number to your profile before posting a need.');
+  }
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
       .from('needs')
@@ -187,6 +227,12 @@ export interface NewOfferInput {
 
 export async function commitOffer(input: NewOfferInput, profile: Profile): Promise<Offer> {
   const orgName = profile.org_name ?? profile.name;
+  // Contact-number gate, same as postNeed: an NGO / donor must be
+  // reachable before committing relief. Applies to the live path too
+  // (checked here, before the RPC call) and to demo mode below.
+  if (!profile.phone || !profile.phone.trim()) {
+    throw new Error('Add your contact number to your profile before committing relief.');
+  }
   if (isSupabaseConfigured && supabase) {
     // One atomic call: the RPC locks the need row, checks the caller, the
     // role and the remaining quantity, and inserts the offer in a single
@@ -319,33 +365,161 @@ export function recomputeNeedStatus(need: Need, offers: Offer[]): NeedStatus {
   return 'open';
 }
 
-export async function confirmDelivery(needId: string): Promise<void> {
+// The poster confirms ONE delivered offer (migrate-v05). The need gets
+// verified=true only when EVERY offer on it is confirmed — one NGO's
+// confirmed delivery never verifies another NGO's share.
+export async function confirmOffer(offerId: string, profile: Profile): Promise<void> {
   if (isSupabaseConfigured && supabase) {
-    // The RPC checks the caller posted the need, that the need itself is
-    // fully delivered, and that at least one offer for it is delivered
-    // before marking it verified.
-    const { error } = await supabase.rpc('confirm_delivery', { p_need_id: needId });
+    const { error } = await supabase.rpc('confirm_offer', { p_offer_id: offerId });
     if (error) throw new Error(error.message);
     return;
   }
-  // Demo parity with the live RPC: the need itself must be fully
-  // delivered (status 'delivered'), not just have a delivered offer.
-  const demoNeeds = loadDemoNeeds();
-  const demoNeed = demoNeeds.find((n) => n.id === needId);
-  if (!demoNeed) {
-    throw new Error('Need not found');
+  // Demo parity with the live RPC: poster-only, delivered-only, and a
+  // disputed offer cannot be confirmed until the dispute is cleared.
+  const offers = loadDemoOffers();
+  const offer = offers.find((o) => o.id === offerId);
+  if (!offer) throw new Error('Offer not found');
+  const need = loadDemoNeeds().find((n) => n.id === offer.need_id);
+  if (!need) throw new Error('Need not found');
+  if (need.posted_by !== profile.id) {
+    throw new Error('Only the community member who posted this need can confirm delivery');
   }
-  if (demoNeed.status !== 'delivered') {
-    throw new Error('Need is not fully delivered yet');
+  if (offer.status !== 'delivered') {
+    throw new Error('This offer has not been delivered yet');
   }
-  const hasDelivered = loadDemoOffers().some(
-    (o) => o.need_id === needId && o.status === 'delivered',
-  );
-  if (!hasDelivered) {
-    throw new Error('Nothing delivered yet — the NGO has not marked any offer as delivered.');
+  if (offer.confirmed) {
+    throw new Error('This offer is already confirmed');
   }
-  const needs = demoNeeds.map((n) => (n.id === needId ? { ...n, verified: true } : n));
-  saveDemoNeeds(needs);
+  if (offer.dispute_reason) {
+    throw new Error('This offer is disputed — ask the admin to clear the dispute first');
+  }
+  offer.confirmed = true;
+  saveDemoOffers(offers);
+  const needOffers = offers.filter((o) => o.need_id === offer.need_id);
+  if (needOffers.length > 0 && needOffers.every((o) => o.confirmed)) {
+    const needs = loadDemoNeeds().map((n) => (n.id === need.id ? { ...n, verified: true } : n));
+    saveDemoNeeds(needs);
+  }
+}
+
+// The poster reports a delivered offer that never arrived
+// (migrate-v05). Only a delivered, not-yet-confirmed offer can be
+// disputed, and the reason must say what was missing.
+export async function disputeOffer(offerId: string, reason: string, profile: Profile): Promise<void> {
+  const trimmed = reason.trim();
+  if (!trimmed) {
+    throw new Error('Please say what was not received');
+  }
+  if (isSupabaseConfigured && supabase) {
+    const { error } = await supabase.rpc('dispute_offer', {
+      p_offer_id: offerId,
+      p_reason: trimmed,
+    });
+    if (error) throw new Error(error.message);
+    return;
+  }
+  // Demo parity with the live RPC.
+  const offers = loadDemoOffers();
+  const offer = offers.find((o) => o.id === offerId);
+  if (!offer) throw new Error('Offer not found');
+  const need = loadDemoNeeds().find((n) => n.id === offer.need_id);
+  if (!need) throw new Error('Need not found');
+  if (need.posted_by !== profile.id) {
+    throw new Error('Only the community member who posted this need can report a missing delivery');
+  }
+  if (offer.status !== 'delivered') {
+    throw new Error('Only a delivered offer can be disputed');
+  }
+  if (offer.confirmed) {
+    throw new Error('This offer is already confirmed and cannot be disputed');
+  }
+  offer.dispute_reason = trimmed;
+  saveDemoOffers(offers);
+}
+
+// An admin clears a dispute so the poster can confirm or re-dispute
+// the offer. Live, the "admin offers update" RLS policy allows this;
+// demo mode checks the role here instead.
+export async function clearDispute(offerId: string, profile: Profile): Promise<void> {
+  if (isSupabaseConfigured && supabase) {
+    const { error } = await supabase
+      .from('offers')
+      .update({ dispute_reason: null })
+      .eq('id', offerId);
+    if (error) throw new Error(error.message);
+    return;
+  }
+  if (profile.role !== 'admin') {
+    throw new Error('Only an admin can clear a dispute.');
+  }
+  const offers = loadDemoOffers();
+  const offer = offers.find((o) => o.id === offerId);
+  if (!offer) throw new Error('Offer not found');
+  offer.dispute_reason = null;
+  saveDemoOffers(offers);
+}
+
+// Read one profile for the public profile view (/profile/:id). Live,
+// the "read profiles" policy lets any logged-in user read any row.
+// Demo mode reads the seed demo accounts (plus the current session
+// profile, which is where a demo-mode edit is stored).
+export async function fetchProfileById(id: string): Promise<Profile | null> {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', id)
+      .single();
+    if (error) return null;
+    return data as Profile;
+  }
+  try {
+    const raw = localStorage.getItem(LS_SESSION);
+    if (raw) {
+      const session = JSON.parse(raw) as Profile;
+      if (session.id === id) return session;
+    }
+  } catch {
+    // no demo session stored
+  }
+  // An edited profile survives logout in the demo-profiles store.
+  return getDemoProfile(id) ?? DEMO_PROFILES.find((p) => p.id === id) ?? null;
+}
+
+export interface ProfilePatch {
+  name?: string;
+  org_name?: string | null;
+  phone?: string | null;
+  district?: string | null;
+  about?: string | null;
+}
+
+// Save the /profile form. Only the five editable fields travel — the
+// role never changes here (the live "update own profile" policy
+// enforces the same rule on the server).
+export async function updateProfile(profileId: string, patch: ProfilePatch): Promise<Profile> {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase
+      .from('profiles')
+      .update(patch)
+      .eq('id', profileId)
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data as Profile;
+  }
+  // Demo mode: the session profile is the stored copy, and the edit is
+  // also written to the demo-profiles store so it survives logout.
+  const raw = localStorage.getItem(LS_SESSION);
+  if (!raw) throw new Error('Not signed in');
+  const current = JSON.parse(raw) as Profile;
+  if (current.id !== profileId) {
+    throw new Error('You can only edit your own profile.');
+  }
+  const updated = { ...current, ...patch };
+  localStorage.setItem(LS_SESSION, JSON.stringify(updated));
+  saveDemoProfile(updated);
+  return updated;
 }
 
 export async function updateNeedStatus(needId: string, status: NeedStatus): Promise<void> {

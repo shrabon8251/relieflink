@@ -12,6 +12,7 @@ import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
 import AreaDetail from './pages/AreaDetail';
 import PostNeed from './pages/PostNeed';
+import Profile from './pages/Profile';
 import Admin from './pages/Admin';
 import Docs from './pages/Docs';
 
@@ -108,6 +109,22 @@ export default function App() {
                   <RequireCommunity>
                     <PostNeed />
                   </RequireCommunity>
+                }
+              />
+              <Route
+                path="/profile"
+                element={
+                  <RequireAuth>
+                    <Profile />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/profile/:id"
+                element={
+                  <RequireAuth>
+                    <Profile />
+                  </RequireAuth>
                 }
               />
               <Route

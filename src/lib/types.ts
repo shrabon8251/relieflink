@@ -14,6 +14,8 @@ export interface Profile {
   org_name: string | null;
   phone: string | null;
   district: string | null;
+  // Short description of the NGO / community, edited on /profile.
+  about: string | null;
 }
 
 export interface Area {
@@ -41,6 +43,11 @@ export interface Offer {
   quantity: number;
   note: string | null;
   status: OfferStatus;
+  // Per-offer delivery confirmation (migrate-v05): the poster confirms
+  // each delivered offer separately; a dispute records why it never
+  // arrived. Undefined on old rows = not confirmed, not disputed.
+  confirmed?: boolean;
+  dispute_reason?: string | null;
   created_at: string;
 }
 

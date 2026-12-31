@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { MapContainer, Marker, TileLayer, useMapEvents } from 'react-leaflet';
@@ -62,6 +62,80 @@ function PinPicker({
   return <Marker position={position} />;
 }
 
+// --- Map-click auto-fill (reverse geocoding) ------------------------------
+// Best-effort only: a failed lookup must never block posting. The browser
+// sends Referer automatically, which satisfies Nominatim's identification
+// requirement — do NOT set a User-Agent header, browsers forbid it.
+type NominatimAddress = {
+  state_district?: string;
+  county?: string;
+  city?: string;
+  town?: string;
+  municipality?: string;
+  village?: string;
+  hamlet?: string;
+  suburb?: string;
+  neighbourhood?: string;
+  country_code?: string;
+};
+
+async function reverseGeocode(lat: number, lng: number): Promise<NominatimAddress | null> {
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
+      { headers: { Accept: 'application/json' } },
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { address?: NominatimAddress };
+    return data.address ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// Nominatim names don't always match the app's 64-district list
+// (old spellings, transliteration variants) — map the known ones.
+const DISTRICT_ALIASES: Record<string, string> = {
+  comilla: 'Cumilla',
+  barisal: 'Barishal',
+  bogra: 'Bogura',
+  jessore: 'Jashore',
+  chittagong: 'Chattogram',
+  brahmanbaria: 'Brahamanbaria',
+  'chapai nawabganj': 'Nawabganj',
+  chapainawabganj: 'Nawabganj',
+  khagrachari: 'Khagrachhari',
+  moulvibazar: 'Maulvibazar',
+  netrokona: 'Netrakona',
+  jhalokathi: 'Jhalokati',
+};
+
+// Lowercase, drop "District"/"Zila" suffixes (including "Hill District",
+// as in "Khagrachari Hill District"), normalise apostrophes.
+function normalizeName(raw: string): string {
+  return raw
+    .replace(/[’‘]/g, "'")
+    .replace(/\s+(hill\s+)?(district|zila|zela)\s*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function matchDistrict(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const key = normalizeName(raw);
+  const aliased = DISTRICT_ALIASES[key] ?? key;
+  return DISTRICTS.find((d) => normalizeName(d) === normalizeName(aliased)) ?? null;
+}
+
+// Same cleanup as normalizeName, but keeps the original casing for display.
+function cleanPlaceName(raw: string): string {
+  return raw
+    .replace(/[’‘]/g, "'")
+    .replace(/\s+(hill\s+)?(district|zila|zela)\s*$/i, '')
+    .trim();
+}
+
 export default function PostNeed() {
   const { profile } = useAuth();
   const navigate = useNavigate();
@@ -88,6 +162,20 @@ export default function PostNeed() {
   const [families, setFamilies] = useState(500);
   const [pin, setPin] = useState<[number, number]>(() => districtCentre('Feni'));
   const [locating, setLocating] = useState(false);
+  // Map-click auto-fill: which fields the user has typed into themselves
+  // (those are never overwritten), and the geocode request state.
+  const touchedRef = useRef({ district: false, upazila: false, village: false });
+  const geoSeqRef = useRef(0);
+  // Which fields the last auto-fill wrote. A new pin clears a previously
+  // auto-filled field the new lookup cannot fill, so a stale place name
+  // from the old pin never lingers next to the new one.
+  const autoFilledRef = useRef({ district: false, upazila: false, village: false });
+  // When auto-fill changes the district, the pin must stay where the user
+  // clicked — the district-change effect below normally re-centres it.
+  const skipRecentreRef = useRef(false);
+  const districtRef = useRef(district);
+  const [geoStatus, setGeoStatus] = useState<'idle' | 'loading' | 'filled' | 'unmatched'>('idle');
+  const [geoNote, setGeoNote] = useState<string | null>(null);
 
   useEffect(() => {
     fetchAreas()
@@ -106,8 +194,88 @@ export default function PostNeed() {
   // Moving the district moves the pin to that district's centre;
   // the user can then drag it to the exact village by clicking the map.
   useEffect(() => {
+    districtRef.current = district;
+  }, [district]);
+
+  useEffect(() => {
+    if (skipRecentreRef.current) {
+      skipRecentreRef.current = false;
+      return;
+    }
     setPin(districtCentre(district));
   }, [district]);
+
+  // Drop a pin (map click or "Use my current location") and try to fill
+  // the district / upazila / village from the map location. Manual edits
+  // always win: a field the user typed into is never overwritten.
+  const autoFillFromPin = async (lat: number, lng: number) => {
+    const seq = ++geoSeqRef.current;
+    setGeoStatus('loading');
+    setGeoNote(null);
+    const address = await reverseGeocode(lat, lng);
+    if (seq !== geoSeqRef.current) return; // a newer click superseded this one
+    if (!address) {
+      setGeoStatus('unmatched');
+      setGeoNote('No area match for this pin — please fill in the district and upazila yourself.');
+      return;
+    }
+    // Never auto-fill place names from another country (a click near the
+    // border can land across it) — this is a Bangladesh relief form.
+    if (address.country_code && address.country_code !== 'bd') {
+      setGeoStatus('unmatched');
+      setGeoNote('This pin is outside Bangladesh — please pick a location inside the country.');
+      return;
+    }
+    const districtHit = matchDistrict(address.state_district ?? address.county);
+    const upazilaHit =
+      address.city ??
+      address.town ??
+      address.municipality ??
+      (address.county ? cleanPlaceName(address.county) : undefined);
+    const villageHit =
+      address.village ?? address.hamlet ?? address.suburb ?? address.neighbourhood;
+    // A new pin replaces the previous auto-fill: clear auto-filled fields
+    // this lookup cannot fill. User-typed fields are never cleared.
+    if (autoFilledRef.current.upazila && !touchedRef.current.upazila && !upazilaHit) {
+      setUpazila('');
+      autoFilledRef.current.upazila = false;
+    }
+    if (autoFilledRef.current.village && !touchedRef.current.village && !villageHit) {
+      setVillage('');
+      autoFilledRef.current.village = false;
+    }
+    const filled: string[] = [];
+    if (districtHit && districtHit !== districtRef.current && !touchedRef.current.district) {
+      skipRecentreRef.current = true;
+      setDistrict(districtHit);
+      autoFilledRef.current.district = true;
+      filled.push(districtHit);
+    }
+    if (upazilaHit && !touchedRef.current.upazila) {
+      setUpazila(upazilaHit);
+      autoFilledRef.current.upazila = true;
+      filled.push(upazilaHit);
+    }
+    if (villageHit && !touchedRef.current.village) {
+      setVillage(villageHit);
+      autoFilledRef.current.village = true;
+      filled.push(villageHit);
+    }
+    if (filled.length > 0) {
+      setGeoStatus('filled');
+      setGeoNote(
+        `Auto-filled from the map: ${[...new Set(filled)].join(' · ')}. You can still edit any field.`,
+      );
+    } else {
+      setGeoStatus('unmatched');
+      setGeoNote('No area match for this pin — please fill in the district and upazila yourself.');
+    }
+  };
+
+  const handlePinPick = (lat: number, lng: number) => {
+    setPin([lat, lng]);
+    void autoFillFromPin(lat, lng);
+  };
 
   const mapKey = useMemo(() => `pin-${district}`, [district]);
 
@@ -119,7 +287,7 @@ export default function PostNeed() {
     setLocating(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setPin([pos.coords.latitude, pos.coords.longitude]);
+        handlePinPick(pos.coords.latitude, pos.coords.longitude);
         setLocating(false);
       },
       () => {
@@ -139,6 +307,16 @@ export default function PostNeed() {
     // area is allowed for any logged-in user; the need insert would fail).
     if (profile.role !== 'community') {
       setError('Only community accounts can post a need.');
+      return;
+    }
+    // Contact-number gate, before createArea: a need without a way to
+    // reach the poster is useless to NGOs, and creating the area first
+    // would leave an orphan area behind. Send the user to /profile —
+    // postNeed throws the same way as a backstop.
+    if (!profile.phone || !profile.phone.trim()) {
+      navigate('/profile', {
+        state: { notice: 'Contact number add koro — tarpor donation request/commit korte parba' },
+      });
       return;
     }
     setBusy(true);
@@ -231,7 +409,17 @@ export default function PostNeed() {
                 <span className="text-sm font-semibold text-stone-700">District</span>
                 <select
                   value={district}
-                  onChange={(e) => setDistrict(e.target.value)}
+                  onChange={(e) => {
+                    touchedRef.current.district = true;
+                    autoFilledRef.current.district = false;
+                    setDistrict(e.target.value);
+                    // Move the pin in the same render, so the map — which
+                    // remounts on a district change — recentres on the new
+                    // district instead of the old pin. (Without this, the
+                    // map view stayed put and the next click landed in the
+                    // previous district, sometimes across the border.)
+                    setPin(districtCentre(e.target.value));
+                  }}
                   className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
                   required
                 >
@@ -247,7 +435,11 @@ export default function PostNeed() {
                 <input
                   type="text"
                   value={upazila}
-                  onChange={(e) => setUpazila(e.target.value)}
+                  onChange={(e) => {
+                    touchedRef.current.upazila = true;
+                    autoFilledRef.current.upazila = false;
+                    setUpazila(e.target.value);
+                  }}
                   placeholder="e.g. Pirgachha"
                   className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
                   required
@@ -261,7 +453,11 @@ export default function PostNeed() {
               <input
                 type="text"
                 value={village}
-                onChange={(e) => setVillage(e.target.value)}
+                onChange={(e) => {
+                  touchedRef.current.village = true;
+                  autoFilledRef.current.village = false;
+                  setVillage(e.target.value);
+                }}
                 placeholder="e.g. Kandi village"
                 className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
               />
@@ -319,7 +515,7 @@ export default function PostNeed() {
                     attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
                     url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                   />
-                  <PinPicker position={pin} onPick={(lat, lng) => setPin([lat, lng])} />
+                  <PinPicker position={pin} onPick={handlePinPick} />
                 </MapContainer>
               </div>
               <div className="mt-2 flex items-center justify-between gap-2">
@@ -335,6 +531,17 @@ export default function PostNeed() {
                   {locating ? 'Locating…' : '📍 Use my current location'}
                 </button>
               </div>
+              {geoStatus === 'loading' && (
+                <p className="mt-1 text-xs text-stone-500">Locating area from the pin…</p>
+              )}
+              {geoStatus === 'filled' && geoNote && (
+                <p className="mt-1 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                  {geoNote}
+                </p>
+              )}
+              {geoStatus === 'unmatched' && geoNote && (
+                <p className="mt-1 text-xs text-stone-500">{geoNote}</p>
+              )}
             </div>
           </>
         )}

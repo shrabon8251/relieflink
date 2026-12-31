@@ -176,11 +176,12 @@ $$;
 
 grant execute on function public.update_offer_status(uuid, text) to authenticated;
 
--- The community member who posted the need confirms the relief arrived.
--- Only possible once the need itself is fully delivered (status =
--- 'delivered') and at least one offer for it is delivered.
-create or replace function public.confirm_delivery(
-  p_need_id uuid
+-- The community member who posted the need confirms ONE delivered
+-- offer (migrate-v05). A need gets verified=true only when EVERY offer
+-- on it is confirmed, so one NGO's confirmed delivery never verifies
+-- another NGO's share.
+create or replace function public.confirm_offer(
+  p_offer_id uuid
 ) returns void
 language plpgsql
 security definer
@@ -188,15 +189,26 @@ set search_path = public
 as $$
 declare
   v_caller uuid := auth.uid();
+  v_need_id uuid;
   v_posted_by uuid;
   v_status text;
+  v_confirmed boolean;
+  v_dispute text;
 begin
   if v_caller is null then
     raise exception 'Not signed in';
   end if;
 
-  select posted_by, status into v_posted_by, v_status
-    from public.needs where id = p_need_id;
+  select need_id, status, confirmed, dispute_reason
+    into v_need_id, v_status, v_confirmed, v_dispute
+    from public.offers where id = p_offer_id
+    for update;
+
+  if not found then
+    raise exception 'Offer not found';
+  end if;
+
+  select posted_by into v_posted_by from public.needs where id = v_need_id;
 
   if not found then
     raise exception 'Need not found';
@@ -207,21 +219,90 @@ begin
   end if;
 
   if v_status <> 'delivered' then
-    raise exception 'Need is not fully delivered yet';
+    raise exception 'This offer has not been delivered yet';
   end if;
+
+  if v_confirmed then
+    raise exception 'This offer is already confirmed';
+  end if;
+
+  if v_dispute is not null then
+    raise exception 'This offer is disputed — ask the admin to clear the dispute first';
+  end if;
+
+  update public.offers set confirmed = true where id = p_offer_id;
 
   if not exists (
     select 1 from public.offers
-    where need_id = p_need_id and status = 'delivered'
+    where need_id = v_need_id and confirmed = false
   ) then
-    raise exception 'Nothing delivered yet — the NGO has not marked any offer as delivered';
+    update public.needs set verified = true where id = v_need_id;
   end if;
-
-  update public.needs set verified = true where id = p_need_id;
 end;
 $$;
 
-grant execute on function public.confirm_delivery(uuid) to authenticated;
+grant execute on function public.confirm_offer(uuid) to authenticated;
+
+-- The community member who posted the need reports a delivered offer
+-- that never arrived (migrate-v05). A disputed offer cannot be
+-- confirmed until an admin clears the dispute; a confirmed offer
+-- cannot be disputed.
+create or replace function public.dispute_offer(
+  p_offer_id uuid,
+  p_reason text
+) returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_caller uuid := auth.uid();
+  v_need_id uuid;
+  v_posted_by uuid;
+  v_status text;
+  v_confirmed boolean;
+  v_reason text := nullif(btrim(coalesce(p_reason, '')), '');
+begin
+  if v_caller is null then
+    raise exception 'Not signed in';
+  end if;
+
+  if v_reason is null then
+    raise exception 'Please say what was not received';
+  end if;
+
+  select need_id, status, confirmed
+    into v_need_id, v_status, v_confirmed
+    from public.offers where id = p_offer_id
+    for update;
+
+  if not found then
+    raise exception 'Offer not found';
+  end if;
+
+  select posted_by into v_posted_by from public.needs where id = v_need_id;
+
+  if not found then
+    raise exception 'Need not found';
+  end if;
+
+  if v_posted_by <> v_caller then
+    raise exception 'Only the community member who posted this need can report a missing delivery';
+  end if;
+
+  if v_status <> 'delivered' then
+    raise exception 'Only a delivered offer can be disputed';
+  end if;
+
+  if v_confirmed then
+    raise exception 'This offer is already confirmed and cannot be disputed';
+  end if;
+
+  update public.offers set dispute_reason = v_reason where id = p_offer_id;
+end;
+$$;
+
+grant execute on function public.dispute_offer(uuid, text) to authenticated;
 
 -- Public numbers for the landing page. No profile rows are exposed —
 -- the NGO count comes from the orgs that actually committed relief.
@@ -236,8 +317,13 @@ as $$
     'areasAffected', (select count(*) from public.affected_areas),
     'familiesAffected', (select coalesce(sum(families_affected), 0) from public.affected_areas),
     'needsOpen', (select count(*) from public.needs where status = 'open'),
-    'needsMatched', (select count(*) from public.needs where status in ('committed', 'in_transit', 'delivered')),
-    'needsDelivered', (select count(*) from public.needs where status = 'delivered'),
+    -- A need delivered + verified and later closed by an admin still counts
+    -- as matched and delivered (BUG-V24): closing it must not erase the
+    -- delivery from the impact stats. Only verified closures count, so a
+    -- need closed without delivery stays unmatched — the same discriminator
+    -- as areaCoverage (BUG-V05) and the NeedCard "Delivered" pill.
+    'needsMatched', (select count(*) from public.needs where status in ('committed', 'in_transit', 'delivered') or (status = 'closed' and verified)),
+    'needsDelivered', (select count(*) from public.needs where status = 'delivered' or (status = 'closed' and verified)),
     'activeNgos', (select count(distinct org_name) from public.offers)
   );
 $$;

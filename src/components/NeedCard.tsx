@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
-import { commitOffer, confirmDelivery, updateOfferStatus } from '../lib/data';
+import { commitOffer, confirmOffer, disputeOffer, updateOfferStatus } from '../lib/data';
 import { remainingQty, suggestAlternative } from '../lib/priority';
 import type { Need } from '../lib/types';
 import { areaLabel, CATEGORY_LABELS, STATUS_LABELS } from '../lib/types';
@@ -31,11 +31,15 @@ export default function NeedCard({
   onChanged: () => void;
 }) {
   const { profile } = useAuth();
+  const navigate = useNavigate();
   const [showCommit, setShowCommit] = useState(false);
   const [quantity, setQuantity] = useState(remainingQty(need));
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Which offer the poster is reporting as not received, and the reason.
+  const [disputingId, setDisputingId] = useState<string | null>(null);
+  const [disputeReason, setDisputeReason] = useState('');
 
   const remaining = remainingQty(need);
   const committed = need.quantity - remaining;
@@ -66,7 +70,13 @@ export default function NeedCard({
     : [];
 
   const isPoster = profile && profile.id === need.posted_by;
-  const awaitingConfirm = need.status === 'delivered' && !need.verified;
+
+  // Delivery confirmation is per-OFFER now (migrate-v05): the poster
+  // confirms or disputes each delivered offer separately, and the need
+  // shows "Verified delivery" only once EVERY offer is confirmed. The
+  // old need-level "Confirm received" button is gone — there is exactly
+  // one confirmation path.
+  const deliveredUnverified = need.status === 'delivered' && !need.verified;
 
   // A need that was delivered + verified and later closed by an admin
   // keeps its delivery outcome visible: the primary pill stays
@@ -76,9 +86,30 @@ export default function NeedCard({
   const closedVerified = need.status === 'closed' && need.verified;
   const displayStatus = closedVerified ? 'delivered' : need.status;
 
+  // A contact number is required before committing relief: without it
+  // the community has no way to reach the NGO / donor. Send the user
+  // to /profile instead of creating the offer — data.ts throws the same
+  // way as a backstop.
+  const phoneGate = () => {
+    if (!profile) return true;
+    if (!profile.phone || !profile.phone.trim()) {
+      navigate('/profile', {
+        state: { notice: 'Contact number add koro — tarpor donation request/commit korte parba' },
+      });
+      return true;
+    }
+    return false;
+  };
+
+  const openCommit = () => {
+    if (phoneGate()) return;
+    setShowCommit(true);
+  };
+
   const handleCommit = async (e: FormEvent) => {
     e.preventDefault();
     if (!profile) return;
+    if (phoneGate()) return;
     if (!quantityValid) {
       setError('Enter a quantity between 1 and what is still needed.');
       return;
@@ -108,13 +139,35 @@ export default function NeedCard({
     }
   };
 
-  const handleConfirm = async () => {
+  const handleConfirmOffer = async (offerId: string) => {
     setBusy(true);
+    setError(null);
     try {
-      await confirmDelivery(need.id);
+      if (!profile) return;
+      await confirmOffer(offerId, profile);
       onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not confirm the delivery.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDispute = async (offerId: string) => {
+    if (!disputeReason.trim()) {
+      setError('Please say what was not received.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      if (!profile) return;
+      await disputeOffer(offerId, disputeReason, profile);
+      setDisputingId(null);
+      setDisputeReason('');
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not report the missing delivery.');
     } finally {
       setBusy(false);
     }
@@ -132,6 +185,17 @@ export default function NeedCard({
             {need.area ? areaLabel(need.area) : 'Area unknown'} ·{' '}
             {need.quantity.toLocaleString()} {need.unit}
           </p>
+          {need.poster_name && (
+            <p className="text-sm text-stone-600">
+              Posted by{' '}
+              <Link
+                to={`/profile/${need.posted_by}`}
+                className="font-medium text-emerald-700 hover:underline"
+              >
+                {need.poster_name}
+              </Link>
+            </p>
+          )}
           {(committed > 0 || need.status === 'open') && (
             <p className="mt-1 text-sm font-medium text-stone-700">
               {committed > 0 ? (
@@ -179,11 +243,24 @@ export default function NeedCard({
             // so it looked like it belonged to the offer printed above it
             // — e.g. a donor's own button next to another group's line.
             const isMine = profile != null && offer.offered_by === profile.id;
+            // Per-offer confirmation (migrate-v05): only the poster sees
+            // these, and only on a delivered offer that is neither
+            // confirmed nor disputed.
+            const canConfirmOffer =
+              isPoster &&
+              offer.status === 'delivered' &&
+              !offer.confirmed &&
+              !offer.dispute_reason;
             return (
               <div key={offer.id} className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm text-stone-600">
-                  <span className="font-semibold text-stone-800">{offer.org_name}</span> committed{' '}
-                  {offer.quantity.toLocaleString()} ·{' '}
+                  <Link
+                    to={`/profile/${offer.offered_by}`}
+                    className="font-semibold text-stone-800 hover:text-emerald-700 hover:underline"
+                  >
+                    {offer.org_name}
+                  </Link>{' '}
+                  committed {offer.quantity.toLocaleString()} ·{' '}
                   <span className="capitalize">{offer.status.replace('_', ' ')}</span>
                   {offer.note ? ` — ${offer.note}` : ''}
                   {isMine && (
@@ -191,26 +268,94 @@ export default function NeedCard({
                       Your offer
                     </span>
                   )}
+                  {offer.confirmed && (
+                    <span className="ml-1.5 rounded-full bg-emerald-700 px-2 py-0.5 text-xs font-semibold text-white">
+                      ✓ Received
+                    </span>
+                  )}
+                  {offer.dispute_reason && (
+                    <span className="ml-1.5 rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800">
+                      Disputed: {offer.dispute_reason}
+                    </span>
+                  )}
                 </p>
-                {isMine && offer.status === 'committed' && (
-                  <button
-                    onClick={() => handleAdvance(offer.id, 'in_transit')}
-                    disabled={busy}
-                    className="rounded-lg bg-amber-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
-                  >
-                    Mark in transit
-                    {myOffers.length > 1 ? ` (${offer.quantity.toLocaleString()} ${need.unit})` : ''}
-                  </button>
-                )}
-                {isMine && offer.status === 'in_transit' && (
-                  <button
-                    onClick={() => handleAdvance(offer.id, 'delivered')}
-                    disabled={busy}
-                    className="rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-                  >
-                    Mark delivered
-                    {myOffers.length > 1 ? ` (${offer.quantity.toLocaleString()} ${need.unit})` : ''}
-                  </button>
+                <div className="flex flex-wrap gap-2">
+                  {isMine && offer.status === 'committed' && (
+                    <button
+                      onClick={() => handleAdvance(offer.id, 'in_transit')}
+                      disabled={busy}
+                      className="rounded-lg bg-amber-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                    >
+                      Mark in transit
+                      {myOffers.length > 1 ? ` (${offer.quantity.toLocaleString()} ${need.unit})` : ''}
+                    </button>
+                  )}
+                  {isMine && offer.status === 'in_transit' && (
+                    <button
+                      onClick={() => handleAdvance(offer.id, 'delivered')}
+                      disabled={busy}
+                      className="rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                    >
+                      Mark delivered
+                      {myOffers.length > 1 ? ` (${offer.quantity.toLocaleString()} ${need.unit})` : ''}
+                    </button>
+                  )}
+                  {canConfirmOffer && (
+                    <>
+                      <button
+                        onClick={() => handleConfirmOffer(offer.id)}
+                        disabled={busy}
+                        className="rounded-lg bg-emerald-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                      >
+                        Confirm received
+                      </button>
+                      <button
+                        onClick={() => {
+                          setDisputingId(offer.id);
+                          setDisputeReason('');
+                          setError(null);
+                        }}
+                        disabled={busy}
+                        className="rounded-lg border border-red-300 px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                      >
+                        Did not receive? Report
+                      </button>
+                    </>
+                  )}
+                </div>
+                {disputingId === offer.id && (
+                  <div className="mt-2 w-full rounded-lg bg-red-50 p-3">
+                    <label className="block">
+                      <span className="text-xs font-semibold text-red-800">
+                        What did not arrive?
+                      </span>
+                      <input
+                        type="text"
+                        value={disputeReason}
+                        onChange={(e) => setDisputeReason(e.target.value)}
+                        placeholder="e.g. The 40 blankets never arrived"
+                        className="mt-1 w-full rounded-lg border border-red-200 bg-white px-3 py-2 text-sm"
+                      />
+                    </label>
+                    <div className="mt-2 flex gap-2">
+                      <button
+                        onClick={() => handleDispute(offer.id)}
+                        disabled={busy}
+                        className="rounded-lg bg-red-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-50"
+                      >
+                        Report missing delivery
+                      </button>
+                      <button
+                        onClick={() => {
+                          setDisputingId(null);
+                          setDisputeReason('');
+                        }}
+                        className="rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
             );
@@ -218,9 +363,11 @@ export default function NeedCard({
         </div>
       )}
 
-      {awaitingConfirm && (
+      {deliveredUnverified && (
         <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
-          Delivered by the NGO — awaiting confirmation from the community.
+          {isPoster
+            ? 'Delivered by the NGOs — please confirm or report each delivered offer below.'
+            : 'Delivered by the NGO — awaiting confirmation from the community.'}
         </p>
       )}
 
@@ -229,19 +376,10 @@ export default function NeedCard({
       <div className="mt-3 flex flex-wrap gap-2">
         {canCommit && !showCommit && (
           <button
-            onClick={() => setShowCommit(true)}
+            onClick={openCommit}
             className="rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
           >
             Commit an offer
-          </button>
-        )}
-        {awaitingConfirm && isPoster && (
-          <button
-            onClick={handleConfirm}
-            disabled={busy}
-            className="rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-          >
-            Confirm received
           </button>
         )}
         {need.area && (

@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { supabase, isSupabaseConfigured } from './supabase';
 import { DEMO_ACCOUNTS } from './demoData';
+import { getDemoProfile } from './data';
 import type { Profile, Role } from './types';
 
 const LS_SESSION = 'rl_demo_session';
@@ -18,6 +19,9 @@ interface AuthState {
     district: string,
   ) => Promise<SignUpResult>;
   signOut: () => Promise<void>;
+  // Re-read the profile after it was edited on /profile, so the navbar
+  // and the phone gate see the new values without a fresh login.
+  refreshProfile: () => Promise<void>;
 }
 
 // Signup can end two ways: signed in right away, or waiting on the
@@ -85,8 +89,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         (a) => a.email === email && a.password === password,
       );
       if (!account) return 'Wrong email or password. Use a demo account from the list below.';
-      localStorage.setItem(LS_SESSION, JSON.stringify(account.profile));
-      setProfile(account.profile);
+      // A demo-mode profile edit (phone, about, ...) lives in the
+      // demo-profiles store — a fresh login must not wipe it back to the
+      // seed values, and logout wipes the session key, so the store is
+      // the only copy that survives. Live mode does not have this
+      // problem: sign-in re-reads the profile row from the database.
+      const profile = getDemoProfile(account.profile.id) ?? account.profile;
+      localStorage.setItem(LS_SESSION, JSON.stringify(profile));
+      setProfile(profile);
       return null;
     }
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
@@ -115,6 +125,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         org_name: role === 'ngo' ? name : null,
         phone: null,
         district,
+        about: null,
       };
       localStorage.setItem(LS_SESSION, JSON.stringify(p));
       setProfile(p);
@@ -159,9 +170,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         { onConflict: 'id', ignoreDuplicates: true },
       );
       if (perr) return { error: perr.message, needsEmailConfirmation: false };
-      setProfile({ id: data.user.id, email, name, role, org_name: role === 'ngo' ? name : null, phone: null, district });
+      setProfile({ id: data.user.id, email, name, role, org_name: role === 'ngo' ? name : null, phone: null, district, about: null });
     }
     return { error: null, needsEmailConfirmation: false };
+  };
+
+  const refreshProfile = async () => {
+    if (!isSupabaseConfigured || !supabase) {
+      try {
+        const raw = localStorage.getItem(LS_SESSION);
+        if (raw) setProfile(JSON.parse(raw) as Profile);
+      } catch {
+        // no demo session stored
+      }
+      return;
+    }
+    const { data } = await supabase.auth.getSession();
+    if (data.session?.user) {
+      const p = await fetchProfile(data.session.user.id);
+      if (p) setProfile(p);
+    }
   };
 
   const signOut = async () => {
@@ -174,7 +202,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ profile, loading, signIn, signUp, signOut }}>
+    <AuthContext.Provider value={{ profile, loading, signIn, signUp, signOut, refreshProfile }}>
       {children}
     </AuthContext.Provider>
   );
