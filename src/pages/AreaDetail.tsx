@@ -20,6 +20,12 @@ export default function AreaDetail() {
       setLoading(false);
       return;
     }
+    // BUG 20: reset the view at the start of every load, so changing the
+    // area id in the URL never leaves the previous area on screen with no
+    // loading indicator while the new fetch is in flight.
+    setLoading(true);
+    setArea(null);
+    setNeeds([]);
     setError(null);
     try {
       const [areas, allNeeds] = await Promise.all([fetchAreas(), fetchNeeds()]);

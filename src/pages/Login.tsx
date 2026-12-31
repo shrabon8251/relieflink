@@ -41,7 +41,7 @@ export default function Login() {
           <input
             type="email"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => { setEmail(e.target.value); setError(null); }}
             className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
             placeholder="you@example.org"
             required
@@ -52,7 +52,7 @@ export default function Login() {
           <input
             type="password"
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(e) => { setPassword(e.target.value); setError(null); }}
             className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
             required
           />
@@ -73,7 +73,7 @@ export default function Login() {
         </p>
       </form>
       <div className="mt-4">
-        <DemoCredentials onFill={(e, p) => { setEmail(e); setPassword(p); }} />
+        <DemoCredentials onFill={(e, p) => { setEmail(e); setPassword(p); setError(null); }} />
       </div>
     </div>
   );

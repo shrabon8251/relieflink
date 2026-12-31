@@ -5,6 +5,7 @@ import StatsBar from '../components/StatsBar';
 import { fetchAreas, fetchNeeds, fetchImpactStats } from '../lib/data';
 import { topPriorities } from '../lib/priority';
 import type { Area, Need } from '../lib/types';
+import { CATEGORY_LABELS } from '../lib/types';
 import type { ImpactStats } from '../lib/data';
 
 export default function Landing() {
@@ -157,15 +158,25 @@ export default function Landing() {
         </div>
         <div className="mt-4 grid gap-3 md:grid-cols-3">
           {topPriorities(needs, areas, 3).map(({ need: n }) => (
-              <div key={n.id} className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm transition-shadow hover:shadow-md">
+              // BUG 18: these cards looked clickable (hover shadow) but did
+              // nothing — each one now links to its area's detail page.
+              // There is no need-detail route by design, so the area page
+              // is the right destination. The category line also used to
+              // render the raw value ("BOAT") instead of the label map
+              // the Dashboard uses ("Boat / Rescue").
+              <Link
+                key={n.id}
+                to={n.area ? `/areas/${n.area.id}` : '/dashboard'}
+                className="block rounded-xl border border-stone-200 bg-white p-4 shadow-sm transition-shadow hover:shadow-md focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              >
                 <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
-                  {n.category}
+                  {CATEGORY_LABELS[n.category]}
                 </p>
                 <p className="mt-0.5 font-bold text-stone-900">{n.item}</p>
                 <p className="text-sm text-stone-600">
                   {n.area ? `${n.area.district} — ${n.area.upazila}` : ''} · {n.quantity.toLocaleString()} {n.unit}
                 </p>
-              </div>
+              </Link>
             ))}
         </div>
       </section>

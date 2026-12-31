@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import AreaMap from '../components/AreaMap';
 import NeedCard from '../components/NeedCard';
 import StatsBar from '../components/StatsBar';
@@ -12,6 +12,13 @@ import { useAuth } from '../lib/auth';
 
 export default function Dashboard() {
   const { profile } = useAuth();
+  const location = useLocation();
+  // BUG 14: auth guards bounce the user here with a one-line notice in
+  // location state (e.g. "Only community members can post a need.").
+  // Read it once on mount; dismissing clears it for this visit.
+  const [notice, setNotice] = useState<string | null>(
+    () => (location.state as { notice?: string } | null)?.notice ?? null,
+  );
   const [areas, setAreas] = useState<Area[]>([]);
   const [needs, setNeeds] = useState<Need[]>([]);
   const [offers, setOffers] = useState<Offer[]>([]);
@@ -92,6 +99,18 @@ export default function Dashboard() {
           </Link>
         )}
       </div>
+
+      {notice && (
+        <div className="mt-4 flex items-center justify-between gap-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <span>{notice}</span>
+          <button
+            onClick={() => setNotice(null)}
+            className="shrink-0 font-semibold hover:underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <div className="mt-6">
         {stats ? (
@@ -221,6 +240,17 @@ export default function Dashboard() {
           </select>
         </label>
         <button
+          onClick={() => {
+            setCategory('all');
+            setStatus('all');
+            setUrgency('all');
+            setAreaId('all');
+          }}
+          className="self-end rounded-lg border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100"
+        >
+          Clear filters
+        </button>
+        <button
           onClick={load}
           className="ml-auto self-end rounded-lg border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100"
         >
@@ -238,7 +268,12 @@ export default function Dashboard() {
       </div>
       {!loading && filtered.length === 0 && (
         <p className="mt-6 rounded-xl border border-dashed border-stone-300 bg-white p-6 text-center text-sm text-stone-500">
-          No needs match these filters. Try clearing a filter, or post a new need.
+          {/* BUG 15: the old text told every role to "post a new need",
+              but only community members can post — donors, NGOs and
+              admins would be sent to a page that bounces them away. */}
+          {profile?.role === 'community'
+            ? 'No needs match these filters. Try clearing a filter, or post a new need.'
+            : 'No needs match these filters. Try clearing a filter, or browse all needs.'}
         </p>
       )}
     </div>
