@@ -205,6 +205,25 @@ export default function PostNeed() {
     setPin(districtCentre(district));
   }, [district]);
 
+  // An unmatched pin leaves the previous pin's place names stale: the
+  // district / upazila on screen belong to the old pin, not this one.
+  // Clear them (and drop the "typed" flags, so a later click inside an
+  // affected area can auto-fill them again). The pin itself stays where
+  // the user clicked — skip the district-change recentre.
+  const clearPlaceFields = () => {
+    skipRecentreRef.current = true;
+    setDistrict('');
+    autoFilledRef.current.district = false;
+    touchedRef.current.district = false;
+    setUpazila('');
+    autoFilledRef.current.upazila = false;
+    touchedRef.current.upazila = false;
+    if (autoFilledRef.current.village && !touchedRef.current.village) {
+      setVillage('');
+      autoFilledRef.current.village = false;
+    }
+  };
+
   // Drop a pin (map click or "Use my current location") and try to fill
   // the district / upazila / village from the map location. Manual edits
   // always win: a field the user typed into is never overwritten.
@@ -215,6 +234,7 @@ export default function PostNeed() {
     const address = await reverseGeocode(lat, lng);
     if (seq !== geoSeqRef.current) return; // a newer click superseded this one
     if (!address) {
+      clearPlaceFields();
       setGeoStatus('unmatched');
       setGeoNote('No area match for this pin — please fill in the district and upazila yourself.');
       return;
@@ -222,6 +242,7 @@ export default function PostNeed() {
     // Never auto-fill place names from another country (a click near the
     // border can land across it) — this is a Bangladesh relief form.
     if (address.country_code && address.country_code !== 'bd') {
+      clearPlaceFields();
       setGeoStatus('unmatched');
       setGeoNote('This pin is outside Bangladesh — please pick a location inside the country.');
       return;
@@ -236,6 +257,11 @@ export default function PostNeed() {
       address.village ?? address.hamlet ?? address.suburb ?? address.neighbourhood;
     // A new pin replaces the previous auto-fill: clear auto-filled fields
     // this lookup cannot fill. User-typed fields are never cleared.
+    if (!districtHit && autoFilledRef.current.district && !touchedRef.current.district) {
+      skipRecentreRef.current = true;
+      setDistrict('');
+      autoFilledRef.current.district = false;
+    }
     if (autoFilledRef.current.upazila && !touchedRef.current.upazila && !upazilaHit) {
       setUpazila('');
       autoFilledRef.current.upazila = false;
@@ -267,6 +293,9 @@ export default function PostNeed() {
         `Auto-filled from the map: ${[...new Set(filled)].join(' · ')}. You can still edit any field.`,
       );
     } else {
+      // Nothing matched this pin — the old place names are stale, not
+      // the user's choice for this pin. Clear them (the note says so).
+      clearPlaceFields();
       setGeoStatus('unmatched');
       setGeoNote('No area match for this pin — please fill in the district and upazila yourself.');
     }
@@ -324,6 +353,10 @@ export default function PostNeed() {
     try {
       let targetAreaId = areaId;
       if (mode === 'new') {
+        // The district can be empty after an unmatched map pin cleared
+        // it — never create an area without one (the select's `required`
+        // only guards the DOM value, which can drift from this state).
+        if (!district) throw new Error('Please pick a district from the list.');
         if (!upazila.trim()) throw new Error('Please write the upazila name.');
         const area = await createArea({
           district,
@@ -423,6 +456,12 @@ export default function PostNeed() {
                   className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
                   required
                 >
+                  {/* The map can clear the district (an unmatched pin) — the
+                      empty value needs a real option to match, or the
+                      browser shows the first district (Bagerhat) while the
+                      state is empty, and `required` stops blocking the
+                      submit. A placeholder option keeps the two in sync. */}
+                  <option value="">Select a district…</option>
                   {DISTRICTS.map((d) => (
                     <option key={d} value={d}>
                       {d}

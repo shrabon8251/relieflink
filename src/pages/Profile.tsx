@@ -27,7 +27,13 @@ export default function Profile() {
   const navigate = useNavigate();
 
   // The post / commit phone gate redirects here with a notice in state.
+  // History state survives a page refresh, so the notice must be gated
+  // on the profile still lacking a number — otherwise it stays on screen
+  // after a successful save (and after a refresh), even though the
+  // number is saved. handleSave already refreshes the profile, so the
+  // fresh phone hides the notice as soon as the save lands.
   const notice = (location.state as { notice?: string } | null)?.notice ?? null;
+  const showNotice = Boolean(notice && profile && !profile.phone?.trim());
 
   // A public view of someone else's profile.
   const [other, setOther] = useState<Profile | null>(null);
@@ -214,7 +220,7 @@ export default function Profile() {
         NGOs and communities see this before any donation — add your contact number so they can reach you.
       </p>
 
-      {notice && (
+      {showNotice && (
         <p className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{notice}</p>
       )}
       {saved && (

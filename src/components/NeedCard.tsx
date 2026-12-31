@@ -87,7 +87,17 @@ export default function NeedCard({
   // shows "Verified delivery" only once EVERY offer is confirmed. The
   // old need-level "Confirm received" button is gone — there is exactly
   // one confirmation path.
-  const deliveredUnverified = need.status === 'delivered' && !need.verified;
+  // The "please confirm…" prompt follows the same condition as the
+  // buttons: it shows only to the poster, and only while at least one
+  // delivered offer is still unconfirmed and undisputed. Anyone else
+  // sees no prompt (there is nothing they can do on this card), and
+  // once every offer is resolved the prompt goes away instead of
+  // lingering on a delivered need.
+  const actionableDeliveredOffers = isPoster
+    ? (need.offers ?? []).filter(
+        (o) => o.status === 'delivered' && !o.confirmed && !o.dispute_reason,
+      )
+    : [];
 
   // A need that was delivered + verified and later closed by an admin
   // keeps its delivery outcome visible: the primary pill stays
@@ -412,11 +422,9 @@ export default function NeedCard({
         </div>
       )}
 
-      {deliveredUnverified && (
+      {actionableDeliveredOffers.length > 0 && (
         <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
-          {isPoster
-            ? 'Delivered by the NGOs — please confirm or report each delivered offer below.'
-            : 'Delivered by the NGO — awaiting confirmation from the community.'}
+          Delivered by the NGOs — please confirm or report each delivered offer below.
         </p>
       )}
 

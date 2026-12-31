@@ -12,21 +12,42 @@ export default function Landing() {
   const [areas, setAreas] = useState<Area[]>([]);
   const [needs, setNeeds] = useState<Need[]>([]);
   const [stats, setStats] = useState<ImpactStats | null>(null);
-  const [loading, setLoading] = useState(true);
+  // The stats section has its own loading flag: it used to share one
+  // flag with the areas + needs fetches, so a single slow or hung fetch
+  // froze the numbers on "Loading live numbers…" even after the stats
+  // themselves had arrived (the 30s refresh sets them directly). Each
+  // fetch now settles on its own — the numbers show as soon as they
+  // arrive, whatever the map and the need list are doing.
+  const [statsLoading, setStatsLoading] = useState(true);
 
   // Stats, areas and needs load independently: if one fetch fails the
   // others still render (a failed map fetch must not hide the numbers).
   useEffect(() => {
     let mounted = true;
-    Promise.allSettled([fetchAreas(), fetchNeeds(), fetchImpactStats()]).then(
-      ([a, n, s]) => {
-        if (!mounted) return;
-        if (a.status === 'fulfilled') setAreas(a.value);
-        if (n.status === 'fulfilled') setNeeds(n.value);
-        if (s.status === 'fulfilled') setStats(s.value);
-        setLoading(false);
-      },
-    );
+    fetchImpactStats()
+      .then((s) => {
+        if (mounted) setStats(s);
+      })
+      .catch(() => {
+        // A failed stats fetch shows "Live numbers unavailable".
+      })
+      .finally(() => {
+        if (mounted) setStatsLoading(false);
+      });
+    fetchAreas()
+      .then((a) => {
+        if (mounted) setAreas(a);
+      })
+      .catch(() => {
+        // Areas failed to load — the map renders empty, the rest stands.
+      });
+    fetchNeeds()
+      .then((n) => {
+        if (mounted) setNeeds(n);
+      })
+      .catch(() => {
+        // Needs failed to load — the urgent list renders empty.
+      });
     return () => {
       mounted = false;
     };
@@ -85,7 +106,7 @@ export default function Landing() {
 
       {/* Stats */}
       <section className="mx-auto max-w-6xl px-4 py-8">
-        {loading ? (
+        {statsLoading ? (
           <p className="text-sm text-stone-500">Loading live numbers…</p>
         ) : stats ? (
           <StatsBar stats={stats} />
