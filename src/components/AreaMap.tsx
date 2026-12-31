@@ -98,11 +98,33 @@ export default function AreaMap({ areas, height = 460 }: { areas: Area[]; height
     });
   };
 
+  // Framing: the two call sites share one wide, short frame (about
+  // 1120x460 on desktop). fitBounds alone cannot show the whole country
+  // readably there — Leaflet drops to zoom 6 and Bangladesh ends up 19%
+  // of the frame (measured), with Feni 15px wide. So on wide screens the
+  // map centres on Bangladesh at zoom 7 (38% of the frame, Feni 29x50px,
+  // measured); on narrow screens fitBounds keeps the whole country
+  // visible (60% of the frame at 390px, measured). maxBounds stops the
+  // user panning away from Bangladesh either way.
+  const wide = typeof window !== 'undefined' && window.innerWidth >= 768;
+
   return (
     <div className="overflow-hidden rounded-xl border border-stone-200 shadow-sm">
       <MapContainer
-        center={[23.9, 90.4]}
-        zoom={7}
+        {...(wide
+          ? { center: [23.5, 90.8] as [number, number], zoom: 7 }
+          : {
+              bounds: [
+                [20.34, 88.01],
+                [26.63, 92.67],
+              ] as [[number, number], [number, number]],
+              boundsOptions: { padding: [12, 12] },
+            })}
+        maxBounds={[
+          [19.9, 87.6],
+          [27.0, 93.1],
+        ]}
+        maxBoundsViscosity={1.0}
         style={{ height, width: '100%' }}
         scrollWheelZoom={false}
       >
