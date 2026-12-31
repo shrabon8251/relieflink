@@ -46,12 +46,6 @@ export default function Navbar() {
             <span className="text-sm text-stone-400">Loading…</span>
           ) : profile ? (
             <>
-              <span className="hidden text-sm text-stone-600 sm:block">
-                {profile.name}
-                <span className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold capitalize text-emerald-800">
-                  {profile.role}
-                </span>
-              </span>
               <NotificationBell />
               <Link
                 to="/profile"
