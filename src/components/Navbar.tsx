@@ -29,6 +29,7 @@ export default function Navbar() {
           <Link to="/impact" className="hover:text-emerald-700">Impact</Link>
           <Link to="/dashboard" className="hover:text-emerald-700">Dashboard</Link>
           <Link to="/volunteers" className="hover:text-emerald-700">Volunteers</Link>
+          <Link to="/fairshare" className="hover:text-emerald-700">FairShare</Link>
         </nav>
 
         <div className="ml-auto flex items-center gap-3">

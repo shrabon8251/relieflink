@@ -20,6 +20,7 @@ import Volunteers from './pages/Volunteers';
 import VolunteerSignup from './pages/VolunteerSignup';
 import Impact from './pages/Impact';
 import PartnerProfile from './pages/PartnerProfile';
+import FairSharePlanner from './pages/FairSharePlanner';
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { profile, loading } = useAuth();
@@ -228,6 +229,14 @@ export default function App() {
                 element={
                   <RequireAuth>
                     <VolunteerSignup />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/fairshare"
+                element={
+                  <RequireAuth>
+                    <FairSharePlanner />
                   </RequireAuth>
                 }
               />
