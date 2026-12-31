@@ -40,7 +40,7 @@ interface Selected {
   lng: number;
 }
 
-export default function AreaMap({ areas, height = 460 }: { areas: Area[]; height?: number }) {
+export default function AreaMap({ areas, height }: { areas: Area[]; height?: number }) {
   const [selected, setSelected] = useState<Selected | null>(null);
 
   const areaByDistrict = useMemo(() => {
@@ -59,6 +59,20 @@ export default function AreaMap({ areas, height = 460 }: { areas: Area[]; height
   // loading), so the click handler reads the map through a ref.
   const areaByDistrictRef = useRef(areaByDistrict);
   areaByDistrictRef.current = areaByDistrict;
+
+  // Fill and popup must never disagree: the GeoJSON layer is keyed by the
+  // district->severity signature, so whenever the areas change the layer is
+  // rebuilt and styleFor runs against the CURRENT areas — the same data the
+  // click handler reads through the ref. (Without this, a fill computed from
+  // an older areas snapshot could sit next to a popup that reads live data.)
+  const severitySignature = useMemo(
+    () =>
+      [...areaByDistrict.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([d, a]) => `${d}:${a.severity}`)
+        .join('|'),
+    [areaByDistrict],
+  );
 
   const styleFor = (feature?: Feature) => {
     const area = feature ? areaByDistrict.get(districtName(feature)) : undefined;
@@ -80,9 +94,12 @@ export default function AreaMap({ areas, height = 460 }: { areas: Area[]; height
         });
       },
       mouseout: (e: LeafletMouseEvent) => {
+        // Restore this polygon's OWN style — no-data districts are 0.6, not
+        // 0.75 (the old code left every hovered district at 0.75).
+        const area = areaByDistrictRef.current.get(districtName(feature));
         (e.target as Layer & { setStyle: (s: object) => void }).setStyle({
           weight: 1.5,
-          fillOpacity: 0.75,
+          fillOpacity: area ? 0.75 : 0.6,
         });
       },
       click: (e: LeafletMouseEvent) => {
@@ -98,34 +115,45 @@ export default function AreaMap({ areas, height = 460 }: { areas: Area[]; height
     });
   };
 
-  // Framing: the two call sites share one wide, short frame (about
-  // 1120x460 on desktop). fitBounds alone cannot show the whole country
-  // readably there — Leaflet drops to zoom 6 and Bangladesh ends up 19%
-  // of the frame (measured), with Feni 15px wide. So on wide screens the
-  // map centres on Bangladesh at zoom 7 (38% of the frame, Feni 29x50px,
-  // measured); on narrow screens fitBounds keeps the whole country
-  // visible (60% of the frame at 390px, measured). maxBounds stops the
-  // user panning away from Bangladesh either way.
+  // Framing: the two call sites share one wide frame (about 1120px on
+  // desktop). fitBounds alone cannot show the whole country readably there
+  // — Leaflet drops to zoom 6 and Bangladesh ends up 19% of the frame
+  // (measured), with Feni 15px wide. The old zoom-7 centre was no better in
+  // the end: it showed the country at 38% of the frame but cut the far
+  // north (visible only down to lat 25.8 — Panchagarh, Thakurgaon,
+  // Nilphamari, Lalmonirhat and north Kurigram/Rangpur off-frame, measured
+  // from the tile grid) and the far south (below lat 21.2). So on wide
+  // screens the map now runs at zoom 7.5 (zoomSnap 0.5) in a taller 600px
+  // frame, measured: Bangladesh 54% of the frame, Feni 41x71px, visible
+  // lat 26.0–21.8 — Rangpur fully visible, the far south stays pannable
+  // via maxBounds. Centre lng is the middle of maxBounds (90.35): the view
+  // is wider than maxBounds at this zoom, so Leaflet clamps the centre
+  // there anyway. On narrow screens fitBounds keeps the whole country
+  // visible, measured 84% of the frame at 390px with the true country
+  // bounds and tighter padding. maxBounds stops the user panning away from
+  // Bangladesh either way.
   const wide = typeof window !== 'undefined' && window.innerWidth >= 768;
+  const frameHeight = height ?? (wide ? 600 : 460);
 
   return (
     <div className="overflow-hidden rounded-xl border border-stone-200 shadow-sm">
       <MapContainer
         {...(wide
-          ? { center: [23.5, 90.8] as [number, number], zoom: 7 }
+          ? { center: [23.9, 90.35] as [number, number], zoom: 7.5 }
           : {
               bounds: [
-                [20.34, 88.01],
-                [26.63, 92.67],
+                [20.75, 88.01],
+                [26.63, 92.68],
               ] as [[number, number], [number, number]],
-              boundsOptions: { padding: [12, 12] },
+              boundsOptions: { padding: [8, 8] },
             })}
+        zoomSnap={0.5}
         maxBounds={[
           [19.9, 87.6],
           [27.0, 93.1],
         ]}
         maxBoundsViscosity={1.0}
-        style={{ height, width: '100%' }}
+        style={{ height: frameHeight, width: '100%' }}
         scrollWheelZoom={false}
       >
         <TileLayer
@@ -133,6 +161,7 @@ export default function AreaMap({ areas, height = 460 }: { areas: Area[]; height
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
         <GeoJSON
+          key={severitySignature}
           data={bdDistricts as unknown as FeatureCollection}
           style={styleFor}
           onEachFeature={onEachFeature}
