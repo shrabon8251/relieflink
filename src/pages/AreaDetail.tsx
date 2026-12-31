@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import NeedCard from '../components/NeedCard';
 import { fetchAreas, fetchNeeds } from '../lib/data';
 import { areaCoverage } from '../lib/priority';
+import { MATCHING_RULES, rankPartners } from '../lib/matching';
 import type { Area, Need } from '../lib/types';
 import { areaLabel, DISASTER_LABELS, SEVERITY_LABELS } from '../lib/types';
 import { useAuth } from '../lib/auth';
@@ -11,7 +12,9 @@ export default function AreaDetail() {
   const { id } = useParams<{ id: string }>();
   const { profile } = useAuth();
   const [area, setArea] = useState<Area | null>(null);
+  const [areas, setAreas] = useState<Area[]>([]);
   const [needs, setNeeds] = useState<Need[]>([]);
+  const [allNeeds, setAllNeeds] = useState<Need[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -25,10 +28,14 @@ export default function AreaDetail() {
     // loading indicator while the new fetch is in flight.
     setLoading(true);
     setArea(null);
+    setAreas([]);
     setNeeds([]);
+    setAllNeeds([]);
     setError(null);
     try {
       const [areas, allNeeds] = await Promise.all([fetchAreas(), fetchNeeds()]);
+      setAreas(areas);
+      setAllNeeds(allNeeds);
       setArea(areas.find((a) => a.id === id) ?? null);
       setNeeds(allNeeds.filter((n) => n.area_id === id));
     } catch (err) {
@@ -43,6 +50,14 @@ export default function AreaDetail() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // Smart Match: recommended partners for this area, ranked from past
+  // deliveries only (see src/lib/matching.ts for the rules). Above the
+  // early returns — hooks must run unconditionally.
+  const matches = useMemo(
+    () => (area ? rankPartners(area, allNeeds, areas) : []),
+    [area, allNeeds, areas],
+  );
 
   if (loading) {
     return <p className="mx-auto max-w-6xl px-4 py-12 text-sm text-stone-500">Loading area…</p>;
@@ -99,6 +114,38 @@ export default function AreaDetail() {
             {coverage.pct}% covered ({coverage.matched} of {coverage.total} needs matched)
           </span>
         </p>
+      </div>
+
+      <div className="mt-6 rounded-xl border border-stone-200 bg-white p-6 shadow-sm">
+        <h2 className="text-xl font-bold text-stone-900">Recommended partners for this area</h2>
+        <p className="mt-1 text-sm text-stone-500">{MATCHING_RULES}</p>
+        {matches.length === 0 ? (
+          <p className="mt-4 rounded-lg bg-stone-50 p-4 text-sm text-stone-600">
+            No deliveries recorded in this district yet — any NGO can commit.
+          </p>
+        ) : (
+          <ol className="mt-4 space-y-3">
+            {matches.map((m, i) => (
+              <li
+                key={m.orgName}
+                className="flex gap-3 rounded-lg border border-stone-200 p-4"
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-sm font-bold text-white">
+                  {i + 1}
+                </span>
+                <div className="min-w-0">
+                  <p className="font-bold text-stone-900">
+                    {m.orgName}{' '}
+                    <span className="ml-1 text-xs font-semibold text-stone-500">
+                      Score {m.score}
+                    </span>
+                  </p>
+                  <p className="mt-0.5 text-sm text-stone-600">{m.reasons.join(' · ')}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
       </div>
 
       <div className="mt-6 flex items-center justify-between">
