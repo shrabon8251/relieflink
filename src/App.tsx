@@ -16,6 +16,8 @@ import AreaDetail from './pages/AreaDetail';
 import PostNeed from './pages/PostNeed';
 import Profile from './pages/Profile';
 import Admin from './pages/Admin';
+import Volunteers from './pages/Volunteers';
+import VolunteerSignup from './pages/VolunteerSignup';
 import Impact from './pages/Impact';
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -209,6 +211,22 @@ export default function App() {
                   <RequireAdmin>
                     <Admin />
                   </RequireAdmin>
+                }
+              />
+              <Route
+                path="/volunteers"
+                element={
+                  <RequireAuth>
+                    <Volunteers />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/volunteers/signup"
+                element={
+                  <RequireAuth>
+                    <VolunteerSignup />
+                  </RequireAuth>
                 }
               />
               <Route path="*" element={<NotFound />} />

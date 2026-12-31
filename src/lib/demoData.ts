@@ -1,4 +1,5 @@
 import type { Area, Need, Offer, Profile } from './types';
+import type { Volunteer, NeedVolunteer } from './volunteers';
 
 // Synthetic demo data — the same data as supabase/seed.sql, used when no
 // Supabase project is configured yet. Clearly labelled "Demo data" in the UI.
@@ -51,4 +52,22 @@ export const DEMO_OFFERS: Offer[] = [
   { id: 'offer-3', need_id: 'need-10', offered_by: 'demo-ngo', org_name: 'Feni Relief Foundation', quantity: 5000, note: 'Tablets packed, truck loading now.', status: 'committed', created_at: '2026-12-30T09:45:00Z' },
   { id: 'offer-4', need_id: 'need-11', offered_by: 'demo-donor', org_name: 'Tanvir Hasan', quantity: 300, note: 'Delivered to Burichang shelter centre.', status: 'delivered', created_at: '2026-12-29T18:00:00Z' },
   { id: 'offer-5', need_id: 'need-12', offered_by: 'demo-ngo', org_name: 'Feni Relief Foundation', quantity: 500, note: 'Blankets collected in Dhaka, truck leaving tonight.', status: 'committed', created_at: '2026-12-30T13:00:00Z' },
+];
+
+// Demo volunteers (migrate-v09) — same people as the demo accounts
+// where one exists (Rahim Uddin, Tanvir Hasan), plus two more in the
+// seed districts, so the /volunteers list is never empty in demo mode.
+export const DEMO_VOLUNTEERS: Volunteer[] = [
+  { id: 'vol-1', user_id: 'demo-community', name: 'Rahim Uddin', phone: '01712345678', district: 'Feni', upazila: 'Sadar', skills: 'driving, first aid', available: true, created_at: '2026-12-30T08:00:00Z' },
+  { id: 'vol-2', user_id: 'demo-donor', name: 'Tanvir Hasan', phone: '01812345678', district: 'Dhaka', upazila: 'Savar', skills: 'logistics, cooking', available: true, created_at: '2026-12-30T08:05:00Z' },
+  { id: 'vol-3', user_id: 'vol-user-3', name: 'Arif Hossain', phone: '01912345678', district: 'Khulna', upazila: 'Koyra', skills: 'boat handling, swimming', available: true, created_at: '2026-12-30T08:10:00Z' },
+  { id: 'vol-4', user_id: 'vol-user-4', name: 'Nasrin Akter', phone: '01612345678', district: 'Naogaon', upazila: 'Sadar', skills: 'first aid, distribution', available: false, created_at: '2026-12-30T08:15:00Z' },
+];
+
+// Seed joins: Rahim already joined the Feni dry-food need, Arif the
+// Khulna roofing-tin need — so the "Joined" state is visible without
+// clicking anything first.
+export const DEMO_NEED_VOLUNTEERS: NeedVolunteer[] = [
+  { id: 'nv-1', need_id: 'need-1', volunteer_id: 'vol-1', status: 'joined', created_at: '2026-12-30T09:00:00Z' },
+  { id: 'nv-2', need_id: 'need-7', volunteer_id: 'vol-3', status: 'joined', created_at: '2026-12-30T09:05:00Z' },
 ];
