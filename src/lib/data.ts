@@ -492,6 +492,7 @@ export interface ProfilePatch {
   phone?: string | null;
   district?: string | null;
   about?: string | null;
+  avatar_url?: string | null;
 }
 
 // Save the /profile form. Only the five editable fields travel — the
@@ -520,6 +521,80 @@ export async function updateProfile(profileId: string, patch: ProfilePatch): Pro
   localStorage.setItem(LS_SESSION, JSON.stringify(updated));
   saveDemoProfile(updated);
   return updated;
+}
+
+// Profile photo upload (migrate-v07: profiles.avatar_url + the public
+// "profile-photos" storage bucket). Live and demo paths share the same
+// validation; only the storage differs.
+const AVATAR_BUCKET = 'profile-photos';
+// Live limit: 2 MB. Demo mode stores a data URL in localStorage, so
+// its cap is lower (500 KB) — localStorage is only ~5 MB.
+export const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+const DEMO_MAX_AVATAR_BYTES = 500 * 1024;
+
+function validateAvatarFile(file: File, maxBytes: number): void {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please choose an image file (JPG, PNG, or similar).');
+  }
+  if (file.size > maxBytes) {
+    const mb = (maxBytes / (1024 * 1024)).toFixed(maxBytes < 1024 * 1024 ? 1 : 0);
+    throw new Error(`Photo must be ${mb} MB or smaller.`);
+  }
+}
+
+function avatarExtension(file: File): string {
+  const fromType = file.type.split('/')[1]?.toLowerCase().replace('jpeg', 'jpg');
+  if (fromType && /^[a-z0-9]+$/.test(fromType)) return fromType;
+  const fromName = file.name.split('.').pop()?.toLowerCase();
+  if (fromName && /^[a-z0-9]+$/.test(fromName)) return fromName;
+  return 'jpg';
+}
+
+function readFileAsDataURL(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(new Error('Could not read the photo.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+// Upload a profile photo for the signed-in user and save its public
+// URL on the profile. Live: one object per user, upserted at
+// <userId>/avatar.<ext> (the storage policy only allows the owner to
+// write there). Demo: the image is stored as a data URL in the
+// demo-profiles store, so it survives logout like other edits.
+export async function uploadProfilePhoto(profileId: string, file: File): Promise<Profile> {
+  if (isSupabaseConfigured && supabase) {
+    validateAvatarFile(file, MAX_AVATAR_BYTES);
+    const path = `${profileId}/avatar.${avatarExtension(file)}`;
+    const { error } = await supabase.storage
+      .from(AVATAR_BUCKET)
+      .upload(path, file, { upsert: true, contentType: file.type });
+    if (error) throw new Error(error.message);
+    const { data } = supabase.storage.from(AVATAR_BUCKET).getPublicUrl(path);
+    // Cache-bust so a replaced photo shows immediately.
+    return updateProfile(profileId, { avatar_url: `${data.publicUrl}?v=${Date.now()}` });
+  }
+  validateAvatarFile(file, DEMO_MAX_AVATAR_BYTES);
+  const dataUrl = await readFileAsDataURL(file);
+  return updateProfile(profileId, { avatar_url: dataUrl });
+}
+
+// Remove the profile photo: delete the stored object (best effort —
+// the extension may have changed between uploads, so list first) and
+// clear the URL. Demo mode just clears the stored data URL.
+export async function removeProfilePhoto(profileId: string): Promise<Profile> {
+  if (isSupabaseConfigured && supabase) {
+    const { data } = await supabase.storage.from(AVATAR_BUCKET).list(profileId);
+    if (data && data.length > 0) {
+      await supabase.storage
+        .from(AVATAR_BUCKET)
+        .remove(data.map((f) => `${profileId}/${f.name}`));
+    }
+    return updateProfile(profileId, { avatar_url: null });
+  }
+  return updateProfile(profileId, { avatar_url: null });
 }
 
 export async function updateNeedStatus(needId: string, status: NeedStatus): Promise<void> {

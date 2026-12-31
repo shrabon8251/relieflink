@@ -3,7 +3,7 @@ import { useAuth } from '../lib/auth';
 import { isSupabaseConfigured } from '../lib/supabase';
 
 export default function Navbar() {
-  const { profile, signOut } = useAuth();
+  const { profile, loading, signOut } = useAuth();
   const navigate = useNavigate();
 
   const handleSignOut = async () => {
@@ -26,7 +26,6 @@ export default function Navbar() {
         <nav className="flex items-center gap-5 text-sm font-medium text-stone-600">
           <Link to="/" className="hover:text-emerald-700">Home</Link>
           <Link to="/dashboard" className="hover:text-emerald-700">Dashboard</Link>
-          <Link to="/docs" className="hover:text-emerald-700">Docs</Link>
         </nav>
 
         <div className="ml-auto flex items-center gap-3">
@@ -35,7 +34,13 @@ export default function Navbar() {
               Demo data
             </span>
           )}
-          {profile ? (
+          {/* While auth is still loading the profile is null, which used
+              to flash the logged-out Log in / Register buttons on every
+              refresh (tester report #10). Show a neutral placeholder
+              until the profile resolves instead. */}
+          {loading ? (
+            <span className="text-sm text-stone-400">Loading…</span>
+          ) : profile ? (
             <>
               <span className="hidden text-sm text-stone-600 sm:block">
                 {profile.name}

@@ -123,6 +123,6 @@ from needs n, profiles p
 where n.item = 'Clothes' and p.email = 'donor@relieflink.demo';
 
 insert into offers (need_id, offered_by, org_name, quantity, note, status)
-select n.id, p.id, 'North Winter Relief Collective', 500, 'Blankets collected in Dhaka, truck leaving tonight.', 'committed'
+select n.id, p.id, 'Feni Relief Foundation', 500, 'Blankets collected in Dhaka, truck leaving tonight.', 'committed'
 from needs n, profiles p
 where n.item = 'Blankets' and p.email = 'ngo@relieflink.demo';

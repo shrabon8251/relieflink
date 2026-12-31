@@ -16,6 +16,9 @@ export interface Profile {
   district: string | null;
   // Short description of the NGO / community, edited on /profile.
   about: string | null;
+  // Public URL of the profile photo (migrate-v07), or null when no
+  // photo. The Avatar component falls back to a colored initial.
+  avatar_url?: string | null;
 }
 
 export interface Area {

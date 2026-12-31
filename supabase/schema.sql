@@ -12,6 +12,9 @@ create table profiles (
   -- Short description of the NGO / community, edited on the /profile
   -- page (migrate-v06). Shown on the public profile view.
   about text,
+  -- Public URL of the profile photo (migrate-v07), or null when no
+  -- photo. The Avatar component falls back to a colored initial.
+  avatar_url text,
   created_at timestamptz default now()
 );
 
