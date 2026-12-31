@@ -13,13 +13,25 @@ export default function AreaDetail() {
   const [area, setArea] = useState<Area | null>(null);
   const [needs, setNeeds] = useState<Need[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    if (!id) return;
-    const [areas, allNeeds] = await Promise.all([fetchAreas(), fetchNeeds()]);
-    setArea(areas.find((a) => a.id === id) ?? null);
-    setNeeds(allNeeds.filter((n) => n.area_id === id));
-    setLoading(false);
+    if (!id) {
+      setLoading(false);
+      return;
+    }
+    setError(null);
+    try {
+      const [areas, allNeeds] = await Promise.all([fetchAreas(), fetchNeeds()]);
+      setArea(areas.find((a) => a.id === id) ?? null);
+      setNeeds(allNeeds.filter((n) => n.area_id === id));
+    } catch (err) {
+      // A failed fetch must not leave the page stuck on "Loading area…"
+      // — and it must not be misread as "Area not found" either.
+      setError(err instanceof Error ? err.message : 'Could not load this area.');
+    } finally {
+      setLoading(false);
+    }
   }, [id]);
 
   useEffect(() => {
@@ -28,6 +40,22 @@ export default function AreaDetail() {
 
   if (loading) {
     return <p className="mx-auto max-w-6xl px-4 py-12 text-sm text-stone-500">Loading area…</p>;
+  }
+  if (error) {
+    return (
+      <div className="mx-auto max-w-6xl px-4 py-12">
+        <p className="text-red-600">{error}</p>
+        <button
+          onClick={load}
+          className="mt-2 rounded-lg border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100"
+        >
+          Try again
+        </button>
+        <Link to="/dashboard" className="ml-3 mt-2 inline-block font-semibold text-emerald-700">
+          ← Back to dashboard
+        </Link>
+      </div>
+    );
   }
   if (!area) {
     return (

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
+import { DISTRICTS } from '../lib/districts';
 import type { Role } from '../lib/types';
 
 export default function Register() {
@@ -9,6 +10,7 @@ export default function Register() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [role, setRole] = useState<Role>('community');
   const [district, setDistrict] = useState('Feni');
   const [error, setError] = useState<string | null>(null);
@@ -17,9 +19,28 @@ export default function Register() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    setBusy(true);
     setError(null);
     setNotice(null);
+    // Client-side validation is the fix here: the signup trigger takes
+    // the profile metadata as-is, so a whitespace-only name or a fake
+    // district would otherwise reach the server unchecked.
+    if (!name.trim()) {
+      setError('Please enter your name.');
+      return;
+    }
+    if (password.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+    if (!DISTRICTS.includes(district)) {
+      setError('Please choose a district from the list.');
+      return;
+    }
+    setBusy(true);
     const result = await signUp(name.trim(), email.trim(), password, role, district);
     setBusy(false);
     if (result.error) {
@@ -75,6 +96,20 @@ export default function Register() {
             minLength={6}
             required
           />
+          <span className="mt-1 block text-xs text-stone-500">
+            At least 6 characters.
+          </span>
+        </label>
+        <label className="block">
+          <span className="text-sm font-semibold text-stone-700">Confirm password</span>
+          <input
+            type="password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+            minLength={6}
+            required
+          />
         </label>
         <label className="block">
           <span className="text-sm font-semibold text-stone-700">I am joining as</span>
@@ -90,13 +125,18 @@ export default function Register() {
         </label>
         <label className="block">
           <span className="text-sm font-semibold text-stone-700">District</span>
-          <input
-            type="text"
+          <select
             value={district}
             onChange={(e) => setDistrict(e.target.value)}
             className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
             required
-          />
+          >
+            {DISTRICTS.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
         </label>
         {error && <p className="text-sm text-red-600">{error}</p>}
         {notice && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{notice}</p>}

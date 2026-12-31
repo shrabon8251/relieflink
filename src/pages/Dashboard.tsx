@@ -120,8 +120,12 @@ export default function Dashboard() {
                 </span>
               </li>
             ))}
-            {priorities.length === 0 && (
-              <li className="text-sm text-stone-600">No open needs right now.</li>
+            {loading ? (
+              <li className="text-sm text-stone-600">Loading needs…</li>
+            ) : (
+              priorities.length === 0 && (
+                <li className="text-sm text-stone-600">No open needs right now.</li>
+              )
             )}
           </ol>
         </div>
