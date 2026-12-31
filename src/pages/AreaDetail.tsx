@@ -114,7 +114,7 @@ export default function AreaDetail() {
       </div>
       <div className="mt-4 grid gap-4 md:grid-cols-2">
         {needs.map((need) => (
-          <NeedCard key={need.id} need={need} allNeeds={needs} onChanged={load} />
+          <NeedCard key={need.id} need={need} allNeeds={needs} onChanged={load} hideAreaLink />
         ))}
       </div>
       {needs.length === 0 && (

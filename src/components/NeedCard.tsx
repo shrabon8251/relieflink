@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
@@ -25,15 +25,22 @@ export default function NeedCard({
   need,
   allNeeds,
   onChanged,
+  hideAreaLink,
 }: {
   need: Need;
   allNeeds?: Need[];
   onChanged: () => void;
+  // #9b: AreaDetail passes this — its cards link to the page they are
+  // already on, so the link is hidden there and kept everywhere else.
+  hideAreaLink?: boolean;
 }) {
   const { profile } = useAuth();
   const navigate = useNavigate();
   const [showCommit, setShowCommit] = useState(false);
-  const [quantity, setQuantity] = useState(remainingQty(need));
+  // BUG 17: default to 1, not the full remaining amount — one click used
+  // to commit everything. Reset on every open too (see openCommit), so a
+  // previous quantity/note never carries over into the next commit.
+  const [quantity, setQuantity] = useState(1);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -107,8 +114,36 @@ export default function NeedCard({
 
   const openCommit = () => {
     if (phoneGate()) return;
+    // BUG 17: reset the form on every open (a previous quantity/note
+    // used to carry over), and tell other cards to close theirs — only
+    // one commit form is open at a time.
+    setQuantity(1);
+    setNote('');
+    setError(null);
+    window.dispatchEvent(new CustomEvent('relieflink:commit-open', { detail: need.id }));
     setShowCommit(true);
   };
+
+  // BUG 17: single-open — when another card's form opens, close this
+  // one. Esc closes the form too. Both are window listeners scoped to
+  // this card's need id, so no parent state or prop changes are needed
+  // (Dashboard/AreaDetail call sites untouched).
+  useEffect(() => {
+    const closeOthers = (e: Event) => {
+      if ((e as CustomEvent<string>).detail !== need.id) setShowCommit(false);
+    };
+    window.addEventListener('relieflink:commit-open', closeOthers);
+    return () => window.removeEventListener('relieflink:commit-open', closeOthers);
+  }, [need.id]);
+
+  useEffect(() => {
+    if (!showCommit) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowCommit(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showCommit]);
 
   const handleCommit = async (e: FormEvent) => {
     e.preventDefault();
@@ -123,6 +158,11 @@ export default function NeedCard({
     try {
       await commitOffer({ need_id: need.id, quantity, note }, profile);
       setShowCommit(false);
+      // BUG 25: reset the form after a successful commit too, so the
+      // next open never shows the old quantity/note (openCommit also
+      // resets, so the two paths are coherent).
+      setQuantity(1);
+      setNote('');
       onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not commit the offer.');
@@ -178,13 +218,17 @@ export default function NeedCard({
   };
 
   return (
-    <article className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm transition-shadow hover:shadow-md">
+    <article className="min-w-0 rounded-xl border border-stone-200 bg-white p-4 shadow-sm transition-shadow hover:shadow-md">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
+        <div className="min-w-0">
           <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
             {CATEGORY_LABELS[need.category]}
           </p>
-          <h3 className="mt-0.5 text-lg font-bold text-stone-900">{need.item}</h3>
+          {/* BUG-16-01: a single unbreakable long word in a title used to
+              force the whole card grid 42px wider than the viewport on
+              phones (the grid track takes the card's min-content width).
+              min-w-0 on the card + break-words on the title keeps it in. */}
+          <h3 className="mt-0.5 break-words text-lg font-bold text-stone-900">{need.item}</h3>
           <p className="text-sm text-stone-600">
             {need.area ? areaLabel(need.area) : 'Area unknown'} ·{' '}
             {need.quantity.toLocaleString()} {need.unit}
@@ -257,7 +301,8 @@ export default function NeedCard({
               !offer.dispute_reason;
             return (
               <div key={offer.id} className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm text-stone-600">
+                {/* BUG-16-01: same word-break guard for offer notes. */}
+                <p className="min-w-0 break-words text-sm text-stone-600">
                   <Link
                     to={`/profile/${offer.offered_by}`}
                     className="font-semibold text-stone-800 hover:text-emerald-700 hover:underline"
@@ -386,7 +431,7 @@ export default function NeedCard({
             Commit an offer
           </button>
         )}
-        {need.area && (
+        {need.area && !hideAreaLink && (
           <Link
             to={`/areas/${need.area.id}`}
             className="rounded-lg border border-stone-300 px-3.5 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100"
@@ -430,6 +475,14 @@ export default function NeedCard({
               ) : (
                 <> Consider a smaller quantity, or pick another open need.</>
               )}
+            </p>
+          )}
+          {/* BUG 17: an invalid quantity used to disable Confirm with no
+              explanation (the message only appeared after submit, which
+              never runs while the button is disabled). Say why, live. */}
+          {remaining > 0 && !quantityValid && (
+            <p className="rounded-lg bg-amber-100 px-3 py-2 text-sm text-amber-900">
+              Enter a quantity between 1 and what is still needed.
             </p>
           )}
           {remaining === 0 && (

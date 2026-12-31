@@ -85,7 +85,15 @@ export default function Admin() {
       const deliveredQty = needOffers
         .filter((o) => o.status === 'delivered')
         .reduce((s, o) => s + o.quantity, 0);
-      if (needOffers.length > 0 && (remaining > 0 || (deliveredQty > 0 && !need.verified))) {
+      // BUG 19: a delivered need used to close with no confirmation at
+      // all — closing drops it from the Delivered filter and the
+      // delivered count (the header counts raw status), even though the
+      // card still shows a "Delivered" pill. Ask first and spell that
+      // out. Still a safeguard, not a block: closing stays allowed.
+      if (
+        needOffers.length > 0 &&
+        (remaining > 0 || (deliveredQty > 0 && !need.verified) || need.status === 'delivered')
+      ) {
         const reasons: string[] = [];
         if (remaining > 0) {
           reasons.push(`${remaining.toLocaleString()} ${need.unit} still needed`);
@@ -95,8 +103,15 @@ export default function Admin() {
             `${deliveredQty.toLocaleString()} delivered ${need.unit} not yet community-verified`,
           );
         }
+        if (need.status === 'delivered') {
+          reasons.push('closing hides this delivered need from the Delivered filter and the delivered count');
+        }
         const ok = window.confirm(
-          `Close "${need.item}"? ${reasons.join('; ')}. Closing hides the remaining demand from the board. You can reopen it later.`,
+          `Close "${need.item}"? ${reasons.join('; ')}. ${
+            need.status === 'delivered'
+              ? 'The delivery record and verification stay, but the need leaves the Delivered filter and the delivered count. You can reopen it later.'
+              : 'Closing hides the remaining demand from the board. You can reopen it later.'
+          }`,
         );
         if (!ok) return;
       }
