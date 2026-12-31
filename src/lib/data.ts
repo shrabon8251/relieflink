@@ -178,23 +178,44 @@ export interface NewNeedInput {
   quantity: number;
   unit: string;
   urgency: Need['urgency'];
+  // FairShare Anticipatory Mode (migrate-v10): admin-only, set only when
+  // creating a forecast need. Default false/null = a real, confirmed need.
+  is_predicted?: boolean;
+  predicted_basis?: string | null;
 }
 
 export async function postNeed(input: NewNeedInput, profile: Profile): Promise<Need> {
-  // Posting a need is a Community-only job (Docs §2, full doc §3). The live
-  // database enforces the same rule (RLS "post own need"); checking here
-  // gives a clear message instead of a raw 403, and covers demo mode, where
-  // there is no RLS — without this, any role could post a need offline.
-  if (profile.role !== 'community') {
-    throw new Error('Only community accounts can post a need.');
-  }
-  // Contact-number gate: nobody can ask for relief without a way to be
-  // reached. The UI redirects to /profile first; this throw is the
-  // backstop (and the only enforcement in demo mode, where there is no
-  // RLS). Note honestly: the live RPCs do not check phone, so this is
-  // app-level enforcement — a direct API caller could bypass it.
-  if (!profile.phone || !profile.phone.trim()) {
-    throw new Error('Add your contact number to your profile before posting a need.');
+  // FairShare Anticipatory Mode (migrate-v10): an admin creates a need
+  // BEFORE a disaster arrives, so NGOs can pre-commit. That is the one
+  // exception to the Community-only rule below — and it needs a stated
+  // basis, because there is no live forecast feed: the basis is what
+  // makes the forecast honest. The phone gate is skipped for forecasts
+  // (the admin is not the affected party asking for relief).
+  if (input.is_predicted) {
+    if (profile.role !== 'admin') {
+      throw new Error('Only an admin can create a forecast need.');
+    }
+    if (!input.predicted_basis || !input.predicted_basis.trim()) {
+      throw new Error(
+        'A forecast need needs a stated basis — say how this was predicted (for example, an FFWC outlook or a past flood in this district).',
+      );
+    }
+  } else {
+    // Posting a need is a Community-only job (Docs §2, full doc §3). The live
+    // database enforces the same rule (RLS "post own need"); checking here
+    // gives a clear message instead of a raw 403, and covers demo mode, where
+    // there is no RLS — without this, any role could post a need offline.
+    if (profile.role !== 'community') {
+      throw new Error('Only community accounts can post a need.');
+    }
+    // Contact-number gate: nobody can ask for relief without a way to be
+    // reached. The UI redirects to /profile first; this throw is the
+    // backstop (and the only enforcement in demo mode, where there is no
+    // RLS). Note honestly: the live RPCs do not check phone, so this is
+    // app-level enforcement — a direct API caller could bypass it.
+    if (!profile.phone || !profile.phone.trim()) {
+      throw new Error('Add your contact number to your profile before posting a need.');
+    }
   }
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
@@ -226,11 +247,20 @@ export interface NewOfferInput {
 }
 
 export async function commitOffer(input: NewOfferInput, profile: Profile): Promise<Offer> {
-  const orgName = profile.org_name ?? profile.name;
+  // BUG 28: re-fetch the caller's profile fresh at submit time. The
+  // profile passed in was loaded at login, so a phone removed in
+  // another tab (or on another device) after login was invisible here
+  // and the already-open form still submitted. fetchProfileById reads
+  // the live row (or the demo store) now, so a removed phone blocks
+  // the commit. A failed re-fetch falls back to the passed-in profile
+  // — the gate still applies, just on the last known values.
+  const fresh = await fetchProfileById(profile.id);
+  const current = fresh ?? profile;
+  const orgName = current.org_name ?? current.name;
   // Contact-number gate, same as postNeed: an NGO / donor must be
   // reachable before committing relief. Applies to the live path too
   // (checked here, before the RPC call) and to demo mode below.
-  if (!profile.phone || !profile.phone.trim()) {
+  if (!current.phone || !current.phone.trim()) {
     throw new Error('Add your contact number to your profile before committing relief.');
   }
   if (isSupabaseConfigured && supabase) {

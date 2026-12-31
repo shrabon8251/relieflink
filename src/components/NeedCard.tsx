@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
-import { commitOffer, confirmOffer, disputeOffer, updateOfferStatus } from '../lib/data';
+import { commitOffer, confirmOffer, disputeOffer, fetchProfileById, updateOfferStatus } from '../lib/data';
 import { remainingQty, suggestAlternative } from '../lib/priority';
 import type { Need } from '../lib/types';
 import { areaLabel, CATEGORY_LABELS, STATUS_LABELS } from '../lib/types';
@@ -35,7 +35,7 @@ export default function NeedCard({
   // already on, so the link is hidden there and kept everywhere else.
   hideAreaLink?: boolean;
 }) {
-  const { profile } = useAuth();
+  const { profile, refreshProfile } = useAuth();
   const navigate = useNavigate();
   const [showCommit, setShowCommit] = useState(false);
   // BUG 17: default to 1, not the full remaining amount — one click used
@@ -159,7 +159,24 @@ export default function NeedCard({
   const handleCommit = async (e: FormEvent) => {
     e.preventDefault();
     if (!profile) return;
-    if (phoneGate()) return;
+    // BUG 28: the gate must read the profile as it is NOW, not as it
+    // was at login. openCommit already gated on the login-time profile,
+    // but a phone removed in another tab after the form opened would
+    // still submit — re-fetch fresh here and block with the same gate
+    // notice + redirect. commitOffer re-checks again as a backstop.
+    const fresh = await fetchProfileById(profile.id);
+    const current = fresh ?? profile;
+    if (!current.phone || !current.phone.trim()) {
+      // Sync the signed-in profile first: /profile only shows the
+      // gate notice (and seeds an empty phone field) when the profile
+      // it reads lacks a number — without this the stale in-memory
+      // copy would hide the notice and still show the old number.
+      await refreshProfile();
+      navigate('/profile', {
+        state: { notice: 'Contact number add koro — tarpor donation request/commit korte parba' },
+      });
+      return;
+    }
     if (!quantityValid) {
       setError('Enter a quantity between 1 and what is still needed.');
       return;
@@ -167,7 +184,7 @@ export default function NeedCard({
     setBusy(true);
     setError(null);
     try {
-      await commitOffer({ need_id: need.id, quantity, note }, profile);
+      await commitOffer({ need_id: need.id, quantity, note }, current);
       setShowCommit(false);
       // BUG 25: reset the form after a successful commit too, so the
       // next open never shows the old quantity/note (openCommit also
