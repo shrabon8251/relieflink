@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { MapContainer, Marker, TileLayer, useMapEvents } from 'react-leaflet';
 import { useAuth } from '../lib/auth';
-import { createArea, fetchAreas, postNeed } from '../lib/data';
+import { createArea, fetchAreas, fetchNeeds, postNeed } from '../lib/data';
+import { findSimilarNeeds } from '../lib/duplicateCheck';
+import { remainingQty } from '../lib/priority';
 import { DISTRICTS } from '../lib/districts';
-import type { Area, DisasterType, NeedCategory, Severity, Urgency } from '../lib/types';
+import type { Area, DisasterType, Need, NeedCategory, Severity, Urgency } from '../lib/types';
 import { areaLabel, DISASTER_LABELS } from '../lib/types';
 import bdDistricts from '../data/bd-districts.json';
 
@@ -140,6 +142,7 @@ export default function PostNeed() {
   const { profile } = useAuth();
   const navigate = useNavigate();
   const [areas, setAreas] = useState<Area[]>([]);
+  const [allNeeds, setAllNeeds] = useState<Need[]>([]);
   const [areasLoading, setAreasLoading] = useState(true);
   const [mode, setMode] = useState<'existing' | 'new'>('existing');
   const [areaId, setAreaId] = useState('');
@@ -189,6 +192,11 @@ export default function PostNeed() {
         setAreas([]);
       })
       .finally(() => setAreasLoading(false));
+    // Needs for the duplicate warning only — a failed load just means
+    // no warning shows, never a blocked post.
+    fetchNeeds()
+      .then((n) => setAllNeeds(n))
+      .catch(() => setAllNeeds([]));
   }, []);
 
   // Moving the district moves the pin to that district's centre;
@@ -307,6 +315,18 @@ export default function PostNeed() {
   };
 
   const mapKey = useMemo(() => `pin-${district}`, [district]);
+
+  const dupDistrict = useMemo(
+    () =>
+      mode === 'existing'
+        ? (areas.find((a) => a.id === areaId)?.district ?? '')
+        : district,
+    [mode, areas, areaId, district],
+  );
+  const similar = useMemo(
+    () => findSimilarNeeds({ district: dupDistrict, category, item }, allNeeds),
+    [dupDistrict, category, item, allNeeds],
+  );
 
   const useMyLocation = () => {
     if (!navigator.geolocation) {
@@ -646,6 +666,36 @@ export default function PostNeed() {
             <option value="normal">Normal — needed this week</option>
           </select>
         </label>
+        {similar.length > 0 && (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 p-4">
+            <p className="text-sm font-bold text-amber-900">A similar need is already open</p>
+            <p className="mt-1 text-sm text-amber-800">
+              This looks like a need NGOs may already be responding to. Check it first —
+              or post anyway if this is a different need.
+            </p>
+            <ul className="mt-2 space-y-2">
+              {similar.map(({ need }) => (
+                <li key={need.id} className="rounded-lg bg-white px-3 py-2 ring-1 ring-amber-200">
+                  <span className="block text-sm font-semibold text-stone-800">{need.item}</span>
+                  <span className="block text-xs text-stone-600">
+                    {need.area ? areaLabel(need.area) : 'Unknown area'} · {remainingQty(need)}{' '}
+                    {need.unit} still needed
+                  </span>
+                  <Link to={`/areas/${need.area_id}`} className="text-xs font-semibold text-emerald-700 underline">
+                    View existing need
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            <button
+              type="submit"
+              disabled={busy || areasLoading || (mode === 'existing' && areas.length === 0)}
+              className="mt-3 w-full rounded-lg bg-amber-600 px-4 py-2 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+            >
+              Post anyway — this is a different need
+            </button>
+          </div>
+        )}
         {error && <p className="text-sm text-red-600">{error}</p>}
         {areasLoading && (
           <p className="text-sm text-stone-500">Loading areas…</p>

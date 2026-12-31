@@ -6,6 +6,7 @@ import { commitOffer, confirmOffer, disputeOffer, updateOfferStatus } from '../l
 import { remainingQty, suggestAlternative } from '../lib/priority';
 import type { Need } from '../lib/types';
 import { areaLabel, CATEGORY_LABELS, STATUS_LABELS } from '../lib/types';
+import ShareButton from './ShareButton';
 
 const URGENCY_STYLE: Record<string, string> = {
   urgent: 'bg-red-100 text-red-800',
@@ -254,6 +255,11 @@ export default function NeedCard({
               </Link>
             </p>
           )}
+          {need.is_predicted && need.predicted_basis && (
+            <p className="mt-1 break-words text-xs text-amber-800">
+              Forecast basis: {need.predicted_basis}
+            </p>
+          )}
           {(committed > 0 || need.status === 'open') && (
             <p className="mt-1 text-sm font-medium text-stone-700">
               {committed > 0 ? (
@@ -280,6 +286,14 @@ export default function NeedCard({
           <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS_STYLE[displayStatus]}`}>
             {STATUS_LABELS[displayStatus]}
           </span>
+          {/* FairShare Anticipatory Mode (migrate-v10): an honest amber
+              badge — this need was created before a disaster arrived, from
+              a stated basis, and is not a confirmed need yet. */}
+          {need.is_predicted && (
+            <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800">
+              Forecast — not yet confirmed
+            </span>
+          )}
           {closedVerified && (
             <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS_STYLE.closed}`}>
               Closed
@@ -447,6 +461,7 @@ export default function NeedCard({
             Area details
           </Link>
         )}
+        <ShareButton need={need} />
       </div>
 
       {showCommit && (
