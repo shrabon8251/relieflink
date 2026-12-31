@@ -41,7 +41,15 @@ export default function NeedCard({
   // BUG 17: default to 1, not the full remaining amount — one click used
   // to commit everything. Reset on every open too (see openCommit), so a
   // previous quantity/note never carries over into the next commit.
-  const [quantity, setQuantity] = useState(1);
+  // The quantity is a STRING, not a number: Number(e.target.value)
+  // silently rewrites what was typed — "-1" loses its minus (Number("-")
+  // is NaN, so React re-renders the field empty and the next keystroke
+  // becomes "1"), "1e3" becomes 1000, "-5" becomes 5. The friend's "-1"
+  // commit created a real 1-unit offer. Strict rule: digits only
+  // (^[0-9]+$), at least 1, at most what is still needed. Anything else
+  // shows an inline error and blocks submit — typed text is never
+  // rewritten.
+  const [quantity, setQuantity] = useState('1');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,13 +59,17 @@ export default function NeedCard({
 
   const remaining = remainingQty(need);
   const committed = need.quantity - remaining;
-  const overCommit = showCommit && quantity > remaining;
+  // Digits-only parse of the raw typed text: /^[0-9]+$/ rejects "-1",
+  // "1e3", "2.5" and "abc" outright instead of Number() coercing them.
+  const qtyDigits = /^[0-9]+$/.test(quantity);
+  const parsedQty = qtyDigits ? parseInt(quantity, 10) : NaN;
+  const overCommit = showCommit && qtyDigits && parsedQty > remaining;
   // A commitment is only valid for a whole number of units between 1 and
   // what is still needed. On a fully covered need the quantity defaults
   // to 0 (remainingQty), so without this the Confirm button stays enabled
   // on an invalid zero-quantity commitment.
   const quantityValid =
-    Number.isInteger(quantity) && quantity >= 1 && quantity <= remaining;
+    qtyDigits && Number.isInteger(parsedQty) && parsedQty >= 1 && parsedQty <= remaining;
   const alternative =
     overCommit && allNeeds ? suggestAlternative(allNeeds, need.category, need.id) : null;
 
@@ -128,7 +140,7 @@ export default function NeedCard({
     // BUG 17: reset the form on every open (a previous quantity/note
     // used to carry over), and tell other cards to close theirs — only
     // one commit form is open at a time.
-    setQuantity(1);
+    setQuantity('1');
     setNote('');
     setError(null);
     window.dispatchEvent(new CustomEvent('relieflink:commit-open', { detail: need.id }));
@@ -184,12 +196,12 @@ export default function NeedCard({
     setBusy(true);
     setError(null);
     try {
-      await commitOffer({ need_id: need.id, quantity, note }, current);
+      await commitOffer({ need_id: need.id, quantity: parsedQty, note }, current);
       setShowCommit(false);
       // BUG 25: reset the form after a successful commit too, so the
       // next open never shows the old quantity/note (openCommit also
       // resets, so the two paths are coherent).
-      setQuantity(1);
+      setQuantity('1');
       setNote('');
       onChanged();
     } catch (err) {
@@ -489,11 +501,11 @@ export default function NeedCard({
                 Quantity (still needed: {remaining.toLocaleString()})
               </span>
               <input
-                type="number"
-                min={1}
-                max={remaining}
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
                 value={quantity}
-                onChange={(e) => setQuantity(Number(e.target.value))}
+                onChange={(e) => setQuantity(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
                 required
               />
@@ -505,7 +517,7 @@ export default function NeedCard({
           </div>
           {overCommit && (
             <p className="rounded-lg bg-amber-100 px-3 py-2 text-sm text-amber-900">
-              This need only needs {remaining.toLocaleString()} more — {quantity.toLocaleString()}{' '}
+              This need only needs {remaining.toLocaleString()} more — {parsedQty.toLocaleString()}{' '}
               would be more than required.
               {alternative && alternative.area ? (
                 <>
@@ -522,7 +534,9 @@ export default function NeedCard({
               never runs while the button is disabled). Say why, live. */}
           {remaining > 0 && !quantityValid && (
             <p className="rounded-lg bg-amber-100 px-3 py-2 text-sm text-amber-900">
-              Enter a quantity between 1 and what is still needed.
+              {!qtyDigits && quantity !== ''
+                ? 'Enter a whole number using digits only — no minus sign, decimals or letters.'
+                : 'Enter a quantity between 1 and what is still needed.'}
             </p>
           )}
           {remaining === 0 && (

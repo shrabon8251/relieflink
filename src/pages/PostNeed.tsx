@@ -148,7 +148,12 @@ export default function PostNeed() {
   const [areaId, setAreaId] = useState('');
   const [category, setCategory] = useState<NeedCategory>('food');
   const [item, setItem] = useState('');
-  const [quantity, setQuantity] = useState(100);
+  // The quantity is a STRING, not a number — same strict rule as the
+  // commit form (NeedCard): Number(e.target.value) silently rewrites
+  // typed text ("-5" became 5, "1e3" became 1000). Digits only
+  // (^[0-9]+$), at least 1; anything else shows an inline error and
+  // blocks submit.
+  const [quantity, setQuantity] = useState('100');
   const [unit, setUnit] = useState('packets');
   const [urgency, setUrgency] = useState<Urgency>('high');
   const [error, setError] = useState<string | null>(null);
@@ -347,6 +352,20 @@ export default function PostNeed() {
     );
   };
 
+  // Strict integer rule for the quantity field (see the state comment):
+  // parsed only from digits-only text, never coerced with Number().
+  const qtyDigits = /^[0-9]+$/.test(quantity);
+  const parsedQty = qtyDigits ? parseInt(quantity, 10) : NaN;
+  const quantityValid = qtyDigits && parsedQty >= 1;
+  const quantityError =
+    quantity === ''
+      ? 'Enter a quantity.'
+      : !qtyDigits
+        ? 'Enter a whole number using digits only — no minus sign, decimals or letters.'
+        : parsedQty < 1
+          ? 'Enter a quantity of at least 1.'
+          : null;
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!profile) return;
@@ -356,6 +375,10 @@ export default function PostNeed() {
     // area is allowed for any logged-in user; the need insert would fail).
     if (profile.role !== 'community') {
       setError('Only community accounts can post a need.');
+      return;
+    }
+    if (!quantityValid) {
+      setError('Enter a whole number for the quantity — digits only, at least 1.');
       return;
     }
     // Contact-number gate, before createArea: a need without a way to
@@ -391,7 +414,7 @@ export default function PostNeed() {
         targetAreaId = area.id;
       }
       await postNeed(
-        { area_id: targetAreaId, category, item: item.trim(), quantity, unit: unit.trim(), urgency },
+        { area_id: targetAreaId, category, item: item.trim(), quantity: parsedQty, unit: unit.trim(), urgency },
         profile,
       );
       navigate('/dashboard');
@@ -634,13 +657,15 @@ export default function PostNeed() {
           <label className="block">
             <span className="text-sm font-semibold text-stone-700">Quantity</span>
             <input
-              type="number"
-              min={1}
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
               value={quantity}
-              onChange={(e) => setQuantity(Number(e.target.value))}
+              onChange={(e) => setQuantity(e.target.value)}
               className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
               required
             />
+            {quantityError && <p className="mt-1 text-xs text-red-600">{quantityError}</p>}
           </label>
           <label className="block">
             <span className="text-sm font-semibold text-stone-700">Unit</span>
@@ -689,7 +714,7 @@ export default function PostNeed() {
             </ul>
             <button
               type="submit"
-              disabled={busy || areasLoading || (mode === 'existing' && areas.length === 0)}
+              disabled={busy || areasLoading || (mode === 'existing' && areas.length === 0) || !quantityValid}
               className="mt-3 w-full rounded-lg bg-amber-600 px-4 py-2 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50"
             >
               Post anyway — this is a different need
@@ -702,7 +727,7 @@ export default function PostNeed() {
         )}
         <button
           type="submit"
-          disabled={busy || areasLoading || (mode === 'existing' && areas.length === 0)}
+          disabled={busy || areasLoading || (mode === 'existing' && areas.length === 0) || !quantityValid}
           className="w-full rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
         >
           {areasLoading ? 'Loading areas…' : busy ? 'Posting…' : 'Post this need'}

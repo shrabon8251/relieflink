@@ -183,9 +183,10 @@ export default function Admin() {
     // board, and a delivery the community has not confirmed yet stops
     // showing as outstanding. So ask first and spell out what closing
     // gives up. This is a safeguard, not a block — admins legitimately
-    // close duplicates or needs resolved outside the platform, and a
-    // fully verified need or a need with no offers at all needs no extra
-    // warning. (Per-offer confirmation still works on a closed need's
+    // close duplicates or needs resolved outside the platform. Every
+    // close asks — even a need with no offers at all, which used to
+    // close silently (Baby food, friend re-test 16:07). (Per-offer
+    // confirmation still works on a closed need's
     // delivered offers — closing does not block it — but the need itself
     // leaves the open board, so the poster may never get to it.)
     if (need.status !== 'closed') {
@@ -211,36 +212,39 @@ export default function Admin() {
       const fullyCovered =
         remaining === 0 &&
         (need.status === 'committed' || need.status === 'in_transit');
-      if (
-        needOffers.length > 0 &&
-        (remaining > 0 || (deliveredQty > 0 && !need.verified) || need.status === 'delivered' || fullyCovered)
-      ) {
-        const reasons: string[] = [];
-        if (remaining > 0) {
-          reasons.push(`${remaining.toLocaleString()} ${need.unit} still needed`);
-        }
-        if (deliveredQty > 0 && !need.verified) {
-          reasons.push(
-            `${deliveredQty.toLocaleString()} delivered ${need.unit} not yet community-verified`,
-          );
-        }
-        if (need.status === 'delivered') {
-          reasons.push('closing hides this delivered need from the Delivered filter and the delivered count');
-        }
-        if (fullyCovered) {
-          reasons.push('fully covered — closing hides it from the board');
-        }
-        const ok = window.confirm(
-          `Close "${need.item}"? ${reasons.join('; ')}. ${
-            need.status === 'delivered'
-              ? 'The delivery record and verification stay, but the need leaves the Delivered filter and the delivered count. You can reopen it later.'
-              : fullyCovered
-                ? 'The offers stay, but the need leaves the board. You can reopen it later.'
-                : 'Closing hides the remaining demand from the board. You can reopen it later.'
-          }`,
-        );
-        if (!ok) return;
+      // HIGH regression (friend re-test 16:07): the dialog used to be
+      // gated on the need having offers, so a need with no offers at
+      // all (e.g. Baby food) closed instantly with no dialog — one
+      // misclick closes a live need. Close ALWAYS asks now. The reasons
+      // below stay contextual; a need with nothing to warn about gets
+      // a plain confirmation instead of silence.
+      const reasons: string[] = [];
+      if (remaining > 0) {
+        reasons.push(`${remaining.toLocaleString()} ${need.unit} still needed`);
       }
+      if (deliveredQty > 0 && !need.verified) {
+        reasons.push(
+          `${deliveredQty.toLocaleString()} delivered ${need.unit} not yet community-verified`,
+        );
+      }
+      if (need.status === 'delivered') {
+        reasons.push('closing hides this delivered need from the Delivered filter and the delivered count');
+      }
+      if (fullyCovered) {
+        reasons.push('fully covered — closing hides it from the board');
+      }
+      const ok = window.confirm(
+        reasons.length > 0
+          ? `Close "${need.item}"? ${reasons.join('; ')}. ${
+              need.status === 'delivered'
+                ? 'The delivery record and verification stay, but the need leaves the Delivered filter and the delivered count. You can reopen it later.'
+                : fullyCovered
+                  ? 'The offers stay, but the need leaves the board. You can reopen it later.'
+                  : 'Closing hides the remaining demand from the board. You can reopen it later.'
+            }`
+          : `Close "${need.item}"? The need leaves the board. You can reopen it later.`,
+      );
+      if (!ok) return;
     }
     setBusyId(need.id);
     try {
@@ -474,10 +478,10 @@ export default function Admin() {
 
       <h2 className="mt-8 text-xl font-bold text-stone-900">Create forecast need</h2>
       <p className="mt-1 text-sm text-stone-600">
-        FairShare Anticipatory Mode — create a need <span className="font-semibold">before</span> a
-        disaster arrives, so NGOs can pre-commit. There is no live forecast feed: every forecast
-        need must state its basis, and its card always shows &ldquo;Forecast — not yet
-        confirmed&rdquo;.
+        FairShare Anticipatory Mode — create a need{' '}
+        <span className="font-semibold">before</span>{' '}a disaster arrives, so NGOs can
+        pre-commit. There is no live forecast feed: every forecast need must state its
+        basis, and its card always shows &ldquo;Forecast — not yet confirmed&rdquo;.
       </p>
       <form onSubmit={handleCreateForecast} className="mt-3 space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4 shadow-sm">
         <div className="grid gap-3 sm:grid-cols-2">
