@@ -65,6 +65,13 @@ export interface Need {
   urgency: Urgency;
   status: NeedStatus;
   verified?: boolean;
+  // FairShare Anticipatory Mode (migrate-v10): true when an admin created
+  // this need before a disaster arrived, from a stated basis — never from
+  // a live forecast feed. Undefined on old rows = a real, confirmed need.
+  is_predicted?: boolean;
+  // Required when is_predicted is true: the stated basis (e.g. an FFWC
+  // outlook or an admin estimate from a past flood in this district).
+  predicted_basis?: string | null;
   created_at: string;
   area?: Area;
   offers?: Offer[];

@@ -1,10 +1,55 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
-import { fetchAreas, fetchNeeds, fetchAllOffers, computeStats, updateNeedStatus, recomputeNeedStatus, clearDispute } from '../lib/data';
+import { fetchAreas, fetchNeeds, fetchAllOffers, computeStats, updateNeedStatus, recomputeNeedStatus, clearDispute, postNeed, createArea } from '../lib/data';
+import { DISTRICTS } from '../lib/districts';
 import { areaCoverage } from '../lib/priority';
-import type { Area, Need, NeedStatus, Offer } from '../lib/types';
+import type { Area, Need, NeedCategory, NeedStatus, Offer } from '../lib/types';
 import { CATEGORY_LABELS, DISASTER_LABELS, STATUS_LABELS } from '../lib/types';
+import bdDistricts from '../data/bd-districts.json';
+
+// District centre for a new forecast area (mirrors PostNeed's
+// districtCentre — kept local because PostNeed.tsx is another agent's
+// file). The map data uses the old spellings (Comilla, Barisal...), so
+// the alias map translates the normalised district names back.
+const FORECAST_REVERSE_ALIAS: Record<string, string> = {
+  Cumilla: 'Comilla',
+  Barishal: 'Barisal',
+  Bogura: 'Bogra',
+  Jashore: 'Jessore',
+  Chattogram: 'Chittagong',
+};
+
+function forecastDistrictCentre(district: string): [number, number] {
+  const raw = FORECAST_REVERSE_ALIAS[district] ?? district;
+  type Ring = [number, number][];
+  type Polygon = Ring[];
+  const feature = (
+    bdDistricts as unknown as {
+      features: { properties: { ADM2_EN?: string }; geometry: { type: string; coordinates: Polygon | Polygon[] } }[];
+    }
+  ).features.find((f) => f.properties.ADM2_EN === raw);
+  if (!feature) return [23.9, 90.4];
+  // Average every point of every ring — good enough for a starting pin.
+  const polys: Polygon[] =
+    feature.geometry.type === 'Polygon'
+      ? [feature.geometry.coordinates as Polygon]
+      : (feature.geometry.coordinates as Polygon[]);
+  let lat = 0;
+  let lng = 0;
+  let n = 0;
+  for (const poly of polys) {
+    for (const ring of poly) {
+      for (const [x, y] of ring) {
+        lng += x;
+        lat += y;
+        n += 1;
+      }
+    }
+  }
+  return n > 0 ? [lat / n, lng / n] : [23.9, 90.4];
+}
 
 export default function Admin() {
   const { profile } = useAuth();
@@ -16,6 +61,20 @@ export default function Admin() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [adminStatus, setAdminStatus] = useState<'all' | NeedStatus>('all');
   const [search, setSearch] = useState('');
+
+  // FairShare Anticipatory Mode (migrate-v10): an admin-only form that
+  // creates a need BEFORE a disaster arrives, so NGOs can pre-commit.
+  // There is no live forecast feed — the basis is required, and the card
+  // always shows "Forecast — not yet confirmed".
+  const [fcDistrict, setFcDistrict] = useState('Feni');
+  const [fcUpazila, setFcUpazila] = useState('Sadar');
+  const [fcCategory, setFcCategory] = useState<NeedCategory>('food');
+  const [fcItem, setFcItem] = useState('');
+  const [fcQuantity, setFcQuantity] = useState(100);
+  const [fcUnit, setFcUnit] = useState('packets');
+  const [fcBasis, setFcBasis] = useState('');
+  const [fcBusy, setFcBusy] = useState(false);
+  const [fcMessage, setFcMessage] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -189,6 +248,66 @@ export default function Admin() {
     }
   };
 
+  // FairShare Anticipatory Mode (migrate-v10): create a forecast need.
+  // The basis is what makes a forecast honest — without it the form
+  // cannot submit (the input is also `required`; this is the backstop).
+  const handleCreateForecast = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!profile) return;
+    if (!fcBasis.trim()) {
+      setFcMessage('Say how this was predicted — a forecast need cannot be created without a stated basis.');
+      return;
+    }
+    if (!fcItem.trim() || fcQuantity < 1) {
+      setFcMessage('Give the forecast need a name and a quantity of at least 1.');
+      return;
+    }
+    setFcBusy(true);
+    setFcMessage(null);
+    try {
+      // Use an existing area in the district when there is one (prefer
+      // the same upazila); otherwise create a forecast area for it. A
+      // forecast area has no known affected families yet, so it starts
+      // at 0 — the estimate belongs in the basis text, not the count.
+      let area = areas.find((a) => a.district === fcDistrict && a.upazila === fcUpazila)
+        ?? areas.find((a) => a.district === fcDistrict);
+      if (!area) {
+        const [lat, lng] = forecastDistrictCentre(fcDistrict);
+        area = await createArea({
+          district: fcDistrict,
+          upazila: fcUpazila,
+          village: null,
+          disaster_type: 'flood',
+          severity: 'moderate',
+          families_affected: 0,
+          lat,
+          lng,
+        });
+      }
+      await postNeed(
+        {
+          area_id: area.id,
+          category: fcCategory,
+          item: fcItem.trim(),
+          quantity: fcQuantity,
+          unit: fcUnit.trim() || 'packets',
+          urgency: 'high',
+          is_predicted: true,
+          predicted_basis: fcBasis.trim(),
+        },
+        profile,
+      );
+      setFcMessage(`Forecast need "${fcItem.trim()}" created for ${fcDistrict} — it shows as "Forecast — not yet confirmed" until the disaster arrives.`);
+      setFcItem('');
+      setFcBasis('');
+      await load();
+    } catch (err) {
+      setFcMessage(err instanceof Error ? err.message : 'Could not create the forecast need.');
+    } finally {
+      setFcBusy(false);
+    }
+  };
+
   if (loading) {
     return <p className="mx-auto max-w-6xl px-4 py-12 text-sm text-stone-500">Loading admin board…</p>;
   }
@@ -280,6 +399,69 @@ export default function Admin() {
           </tbody>
         </table>
       </div>
+
+      <h2 className="mt-8 text-xl font-bold text-stone-900">Create forecast need</h2>
+      <p className="mt-1 text-sm text-stone-600">
+        FairShare Anticipatory Mode — create a need <span className="font-semibold">before</span> a
+        disaster arrives, so NGOs can pre-commit. There is no live forecast feed: every forecast
+        need must state its basis, and its card always shows &ldquo;Forecast — not yet
+        confirmed&rdquo;.
+      </p>
+      <form onSubmit={handleCreateForecast} className="mt-3 space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4 shadow-sm">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block">
+            <span className="text-xs font-semibold text-stone-600">District</span>
+            <select value={fcDistrict} onChange={(e) => setFcDistrict(e.target.value)} className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm">
+              {DISTRICTS.map((d) => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className="text-xs font-semibold text-stone-600">Upazila</span>
+            <input type="text" value={fcUpazila} onChange={(e) => setFcUpazila(e.target.value)} placeholder="Sadar" className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm" />
+          </label>
+          <label className="block">
+            <span className="text-xs font-semibold text-stone-600">Category</span>
+            <select value={fcCategory} onChange={(e) => setFcCategory(e.target.value as NeedCategory)} className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm">
+              {(Object.keys(CATEGORY_LABELS) as NeedCategory[]).map((c) => (
+                <option key={c} value={c}>{CATEGORY_LABELS[c]}</option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className="text-xs font-semibold text-stone-600">Item</span>
+            <input type="text" value={fcItem} onChange={(e) => setFcItem(e.target.value)} placeholder="e.g. Dry food packets" className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm" required />
+          </label>
+          <label className="block">
+            <span className="text-xs font-semibold text-stone-600">Quantity</span>
+            <input type="number" min={1} value={fcQuantity} onChange={(e) => setFcQuantity(Number(e.target.value))} className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm" required />
+          </label>
+          <label className="block">
+            <span className="text-xs font-semibold text-stone-600">Unit</span>
+            <input type="text" value={fcUnit} onChange={(e) => setFcUnit(e.target.value)} placeholder="packets" className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm" required />
+          </label>
+        </div>
+        <label className="block">
+          <span className="text-xs font-semibold text-stone-600">Basis — how was this predicted? (required)</span>
+          <input
+            type="text"
+            value={fcBasis}
+            onChange={(e) => setFcBasis(e.target.value)}
+            placeholder="e.g. FFWC forecast: Jamuna rising, 10-day outlook"
+            className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
+            required
+          />
+        </label>
+        {fcMessage && <p className="text-sm text-stone-700">{fcMessage}</p>}
+        <button
+          type="submit"
+          disabled={fcBusy}
+          className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+        >
+          {fcBusy ? 'Creating…' : 'Create forecast need'}
+        </button>
+      </form>
 
       <h2 className="mt-8 text-xl font-bold text-stone-900">All needs</h2>
       <div className="mt-3 flex flex-wrap items-center gap-3">
