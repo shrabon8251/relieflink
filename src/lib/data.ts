@@ -500,16 +500,20 @@ export interface ProfilePatch {
 // enforces the same rule on the server).
 // Contact numbers: Bangladesh mobile, 11 digits, "01" + [3-9] + 8 digits.
 // People type dashes and spaces ("01712-345678", "01712 345678"), so
-// those are stripped before the check and the stored value is the plain
-// 11 digits. An empty phone stays allowed here — the post / commit gate
-// enforces it before any action. Returns the value to store (null when
-// empty), and throws before anything is saved when the number is invalid.
+// those are stripped before the check, and a leading country prefix
+// ("+880" or "880") is replaced with "0" — the stored value is always
+// the plain 11 digits. An empty phone stays allowed here — the post /
+// commit gate enforces it before any action. Returns the value to store
+// (null when empty), and throws before anything is saved when the number
+// is invalid.
 const BD_MOBILE_RE = /^01[3-9]\d{8}$/;
 
 function validatePhone(phone: string | null | undefined): string | null {
   if (phone == null) return null;
-  const digits = phone.replace(/[\s-]/g, '');
+  let digits = phone.replace(/[\s-]/g, '');
   if (digits === '') return null;
+  if (digits.startsWith('+880')) digits = '0' + digits.slice(4);
+  else if (digits.startsWith('880')) digits = '0' + digits.slice(3);
   if (!BD_MOBILE_RE.test(digits)) {
     throw new Error('Enter a valid Bangladeshi mobile number, e.g. 01712-345678.');
   }
