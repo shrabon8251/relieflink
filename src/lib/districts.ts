@@ -1,6 +1,8 @@
 // All 64 districts of Bangladesh, names normalised to match the map data
 // (Comilla -> Cumilla, Barisal -> Barishal, Bogra -> Bogura,
-// Jessore -> Jashore, Chittagong -> Chattogram).
+// Jessore -> Jashore, Chittagong -> Chattogram,
+// Brahamanbaria -> Brahmanbaria, Maulvibazar -> Moulvibazar,
+// Nawabganj -> Chapai Nawabganj).
 export const DISTRICTS: string[] = [
   'Bagerhat',
   'Bandarban',
@@ -8,8 +10,9 @@ export const DISTRICTS: string[] = [
   'Barishal',
   'Bhola',
   'Bogura',
-  'Brahamanbaria',
+  'Brahmanbaria',
   'Chandpur',
+  'Chapai Nawabganj',
   'Chattogram',
   'Chuadanga',
   'Cumilla',
@@ -37,7 +40,7 @@ export const DISTRICTS: string[] = [
   'Madaripur',
   'Magura',
   'Manikganj',
-  'Maulvibazar',
+  'Moulvibazar',
   'Meherpur',
   'Munshiganj',
   'Mymensingh',
@@ -46,7 +49,6 @@ export const DISTRICTS: string[] = [
   'Narayanganj',
   'Narsingdi',
   'Natore',
-  'Nawabganj',
   'Netrakona',
   'Nilphamari',
   'Noakhali',

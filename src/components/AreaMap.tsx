@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
-import { GeoJSON, MapContainer, Popup, TileLayer } from 'react-leaflet';
+import { GeoJSON, MapContainer, Marker, Popup, TileLayer, Tooltip } from 'react-leaflet';
+import L from 'leaflet';
 import type { Layer, LeafletMouseEvent } from 'leaflet';
 import type { Feature, FeatureCollection } from 'geojson';
 import { Link } from 'react-router-dom';
@@ -20,6 +21,16 @@ const NAME_ALIAS: Record<string, string> = {
   Chittagong: 'Chattogram',
 };
 
+// Live rows written before the spelling fix still carry the old
+// spellings (Brahamanbaria, Maulvibazar, Nawabganj) — translate them
+// when keying areas by district, so a polygon still matches its area
+// (fill + popup) until fix-district-spellings.sql renames the rows.
+const LEGACY_DISTRICT: Record<string, string> = {
+  Brahamanbaria: 'Brahmanbaria',
+  Maulvibazar: 'Moulvibazar',
+  Nawabganj: 'Chapai Nawabganj',
+};
+
 const SEVERITY_FILL: Record<Severity, string> = {
   critical: '#dc2626',
   high: '#ea580c',
@@ -27,6 +38,17 @@ const SEVERITY_FILL: Record<Severity, string> = {
 };
 
 const NO_DATA_FILL = '#e7e5e4';
+
+// Invisible anchor for the affected-district labels: a 0x0 divIcon, so the
+// permanent Tooltip below is the only thing drawn, centred on the area.
+const EMPTY_ICON = L.divIcon({ className: '', html: '', iconSize: [0, 0] });
+
+// True country bounds, measured from src/data/bd-districts.json
+// (lon 88.009–92.68, lat 20.747–26.633; centre ≈ 23.69, 90.34).
+const COUNTRY_BOUNDS: [[number, number], [number, number]] = [
+  [20.747, 88.009],
+  [26.633, 92.68],
+];
 
 function districtName(feature: Feature): string {
   const raw = (feature.properties as { ADM2_EN?: string } | null)?.ADM2_EN ?? '';
@@ -49,8 +71,9 @@ export default function AreaMap({ areas, height }: { areas: Area[]; height?: num
     const rank: Record<Severity, number> = { critical: 3, high: 2, moderate: 1 };
     const map = new Map<string, Area>();
     for (const a of areas) {
-      const prev = map.get(a.district);
-      if (!prev || rank[a.severity] > rank[prev.severity]) map.set(a.district, a);
+      const d = LEGACY_DISTRICT[a.district] ?? a.district;
+      const prev = map.get(d);
+      if (!prev || rank[a.severity] > rank[prev.severity]) map.set(d, a);
     }
     return map;
   }, [areas]);
@@ -115,38 +138,27 @@ export default function AreaMap({ areas, height }: { areas: Area[]; height?: num
     });
   };
 
-  // Framing: the two call sites share one wide frame (about 1120px on
-  // desktop). fitBounds alone cannot show the whole country readably there
-  // — Leaflet drops to zoom 6 and Bangladesh ends up 19% of the frame
-  // (measured), with Feni 15px wide. The old zoom-7 centre was no better in
-  // the end: it showed the country at 38% of the frame but cut the far
-  // north (visible only down to lat 25.8 — Panchagarh, Thakurgaon,
-  // Nilphamari, Lalmonirhat and north Kurigram/Rangpur off-frame, measured
-  // from the tile grid) and the far south (below lat 21.2). So on wide
-  // screens the map now runs at zoom 7.5 (zoomSnap 0.5) in a taller 600px
-  // frame, measured: Bangladesh 54% of the frame, Feni 41x71px, visible
-  // lat 26.0–21.8 — Rangpur fully visible, the far south stays pannable
-  // via maxBounds. Centre lng is the middle of maxBounds (90.35): the view
-  // is wider than maxBounds at this zoom, so Leaflet clamps the centre
-  // there anyway. On narrow screens fitBounds keeps the whole country
-  // visible, measured 84% of the frame at 390px with the true country
-  // bounds and tighter padding. maxBounds stops the user panning away from
-  // Bangladesh either way.
+  // Framing: the map always fits the whole country (fitBounds on the true
+  // GeoJSON bounds, centre ≈ 23.69, 90.34). The previous zoom-7.5 centre
+  // made Bangladesh 54% of the frame width but clipped the far north
+  // (Panchagarh, 26.63 — its centre sat 44px above the frame, measured
+  // live) and the far south (Cox's Bazar tip, 20.75 — 45px below the
+  // frame). Bangladesh is a tall, narrow country, so in a wide frame it
+  // can never fill the width — fitBounds trades width for showing every
+  // district, which is what the map is for. The frame is 640px tall on
+  // desktop because the country's Mercator height needs 588px at zoom 7.0
+  // and only 580px fit in the old 600px frame, so Leaflet dropped to zoom
+  // 6.5 (country 27% of the frame, measured); at 640px it holds zoom 7.0
+  // (country ≈ 37% of the frame, measured). maxBounds stops the user
+  // panning away from Bangladesh either way.
   const wide = typeof window !== 'undefined' && window.innerWidth >= 768;
-  const frameHeight = height ?? (wide ? 600 : 460);
+  const frameHeight = height ?? (wide ? 640 : 460);
 
   return (
     <div className="overflow-hidden rounded-xl border border-stone-200 shadow-sm">
       <MapContainer
-        {...(wide
-          ? { center: [23.9, 90.35] as [number, number], zoom: 7.5 }
-          : {
-              bounds: [
-                [20.75, 88.01],
-                [26.63, 92.68],
-              ] as [[number, number], [number, number]],
-              boundsOptions: { padding: [8, 8] },
-            })}
+        bounds={COUNTRY_BOUNDS}
+        boundsOptions={{ padding: [10, 10] }}
         zoomSnap={0.5}
         maxBounds={[
           [19.9, 87.6],
@@ -166,6 +178,22 @@ export default function AreaMap({ areas, height }: { areas: Area[]; height?: num
           style={styleFor}
           onEachFeature={onEachFeature}
         />
+        {/* English labels on the affected districts only (their area
+            lat/lng is the district centre). The Tooltip is non-interactive
+            (Leaflet tooltips ignore pointer events), so clicks still reach
+            the polygon underneath and open its popup. Labels are staggered
+            ±13px vertically (north-to-south order) so close neighbours
+            like Feni and Noakhali (~30px apart at zoom 7) don't cover each
+            other. */}
+        {[...areaByDistrict.values()]
+          .sort((a, b) => b.lat - a.lat)
+          .map((a, i) => (
+            <Marker key={a.id} position={[a.lat, a.lng]} icon={EMPTY_ICON} interactive={false}>
+              <Tooltip permanent direction="center" offset={[0, i % 2 === 0 ? -13 : 13]}>
+                {a.district}
+              </Tooltip>
+            </Marker>
+          ))}
         {selected && (
           <Popup
             position={[selected.lat, selected.lng]}

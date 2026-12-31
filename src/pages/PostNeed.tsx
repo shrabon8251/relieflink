@@ -97,17 +97,23 @@ async function reverseGeocode(lat: number, lng: number): Promise<NominatimAddres
 
 // Nominatim names don't always match the app's 64-district list
 // (old spellings, transliteration variants) — map the known ones.
+// The old-spelling keys (brahamanbaria, maulvibazar, nawabganj) stay:
+// Nominatim can still return the old spellings, and they must resolve
+// to the corrected names.
 const DISTRICT_ALIASES: Record<string, string> = {
   comilla: 'Cumilla',
   barisal: 'Barishal',
   bogra: 'Bogura',
   jessore: 'Jashore',
   chittagong: 'Chattogram',
-  brahmanbaria: 'Brahamanbaria',
-  'chapai nawabganj': 'Nawabganj',
-  chapainawabganj: 'Nawabganj',
+  brahmanbaria: 'Brahmanbaria',
+  brahamanbaria: 'Brahmanbaria',
+  'chapai nawabganj': 'Chapai Nawabganj',
+  chapainawabganj: 'Chapai Nawabganj',
+  nawabganj: 'Chapai Nawabganj',
   khagrachari: 'Khagrachhari',
-  moulvibazar: 'Maulvibazar',
+  moulvibazar: 'Moulvibazar',
+  maulvibazar: 'Moulvibazar',
   netrokona: 'Netrakona',
   jhalokathi: 'Jhalokati',
 };
