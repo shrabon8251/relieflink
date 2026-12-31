@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { fetchAreas, fetchNeeds, fetchAllOffers, computeStats } from '../lib/data';
 import { areaCoverage } from '../lib/priority';
 import { CATEGORY_LABELS, DISASTER_LABELS, SEVERITY_LABELS, areaLabel } from '../lib/types';
@@ -289,7 +290,7 @@ export default function Impact() {
                   <tbody>
                     {partners.map((p) => (
                       <tr key={p.org} className="border-b border-stone-100 last:border-0">
-                        <td className="px-4 py-3 font-semibold text-stone-900">{p.org}</td>
+                        <td className="px-4 py-3 font-semibold text-stone-900"><Link to={`/partners/${encodeURIComponent(p.org)}`} className="text-emerald-700 hover:underline">{p.org}</Link></td>
                         <td className="px-4 py-3 text-stone-700">{p.offerCount}</td>
                         <td className="px-4 py-3 text-stone-700">{p.needCount}</td>
                         <td className="px-4 py-3 text-stone-700">{p.districts.join(', ') || '—'}</td>

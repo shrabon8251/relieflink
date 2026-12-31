@@ -19,6 +19,7 @@ import Admin from './pages/Admin';
 import Volunteers from './pages/Volunteers';
 import VolunteerSignup from './pages/VolunteerSignup';
 import Impact from './pages/Impact';
+import PartnerProfile from './pages/PartnerProfile';
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { profile, loading } = useAuth();
@@ -149,6 +150,7 @@ export default function App() {
             <Routes>
               <Route path="/" element={<Landing />} />
               <Route path="/impact" element={<Impact />} />
+              <Route path="/partners/:org" element={<PartnerProfile />} />
               <Route
                 path="/login"
                 element={

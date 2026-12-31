@@ -1,5 +1,6 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
+import NotificationBell from './NotificationBell';
 import { isSupabaseConfigured } from '../lib/supabase';
 
 export default function Navbar() {
@@ -50,6 +51,7 @@ export default function Navbar() {
                   {profile.role}
                 </span>
               </span>
+              <NotificationBell />
               <Link
                 to="/profile"
                 className="text-sm font-medium text-stone-600 hover:text-emerald-700"
