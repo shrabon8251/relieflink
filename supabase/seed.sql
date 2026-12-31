@@ -92,7 +92,7 @@ where a.district = 'Cumilla' and p.email = 'community@relieflink.demo';
 -- Current winter cold wave (Dec 2026): northern districts are in a mild
 -- cold wave; the government and NGOs are distributing blankets right now.
 insert into needs (area_id, posted_by, category, item, quantity, unit, urgency, status)
-select a.id, p.id, 'clothes', 'Blankets', 2000, 'pieces', 'urgent', 'committed'
+select a.id, p.id, 'clothes', 'Blankets', 2000, 'pieces', 'urgent', 'open'
 from affected_areas a, profiles p
 where a.district = 'Naogaon' and p.email = 'community@relieflink.demo';
 

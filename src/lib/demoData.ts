@@ -41,7 +41,7 @@ export const DEMO_NEEDS: Need[] = [
   { id: 'need-9', area_id: 'area-feni', posted_by: 'demo-community', category: 'food', item: 'Cooking oil + rice', quantity: 300, unit: 'kg', urgency: 'high', status: 'open', created_at: '2026-12-30T11:00:00Z' },
   { id: 'need-10', area_id: 'area-noakhali', posted_by: 'demo-community', category: 'water', item: 'Water purification tablets', quantity: 5000, unit: 'tablets', urgency: 'high', status: 'committed', created_at: '2026-12-30T07:55:00Z' },
   { id: 'need-11', area_id: 'area-cumilla', posted_by: 'demo-community', category: 'clothes', item: 'Clothes', quantity: 300, unit: 'sets', urgency: 'normal', status: 'delivered', verified: true, created_at: '2026-12-29T16:30:00Z' },
-  { id: 'need-12', area_id: 'area-naogaon', posted_by: 'demo-community', category: 'clothes', item: 'Blankets', quantity: 2000, unit: 'pieces', urgency: 'urgent', status: 'committed', created_at: '2026-12-30T12:00:00Z' },
+  { id: 'need-12', area_id: 'area-naogaon', posted_by: 'demo-community', category: 'clothes', item: 'Blankets', quantity: 2000, unit: 'pieces', urgency: 'urgent', status: 'open', created_at: '2026-12-30T12:00:00Z' },
   { id: 'need-13', area_id: 'area-naogaon', posted_by: 'demo-community', category: 'clothes', item: 'Warm clothes for children', quantity: 500, unit: 'sets', urgency: 'high', status: 'open', created_at: '2026-12-30T12:20:00Z' },
 ];
 
