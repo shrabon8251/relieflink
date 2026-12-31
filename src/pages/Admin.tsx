@@ -54,10 +54,15 @@ export default function Admin() {
     [needs],
   );
 
+  // BUG 12: the tile used to sum remaining only over status === 'open',
+  // while the Dashboard cards render "X still needed" for every need with
+  // remaining > 0 — the 1,500 gap was exactly the Blankets need, stored
+  // 'committed' with 1,500 still needed. Align the metric with the set the
+  // cards sum: every need that is not delivered and not closed.
   const unmetDemand = useMemo(
     () =>
       needs
-        .filter((n) => n.status === 'open')
+        .filter((n) => n.status !== 'delivered' && n.status !== 'closed')
         .reduce((sum, n) => sum + n.quantity - (n.offers ?? []).reduce((s, o) => s + o.quantity, 0), 0),
     [needs],
   );

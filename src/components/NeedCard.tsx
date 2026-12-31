@@ -53,14 +53,18 @@ export default function NeedCard({
   const alternative =
     overCommit && allNeeds ? suggestAlternative(allNeeds, need.category, need.id) : null;
 
-  // The button shows only while something is still needed: a fully
-  // covered need can sit in the database with status 'open' (e.g. after
-  // an admin reopen), and offering "Commit an offer" on it invites an
-  // over-commit the database would have to reject (BUG-V17).
+  // The button shows only while something is still needed. A need can
+  // sit in the database with status 'committed' while still having
+  // remaining quantity (e.g. the seed Blankets need: 500/2,000 committed,
+  // 1,500 still needed) — the backend's own rule is "a need stays open
+  // until it is fully covered", so the gate must follow the remaining
+  // quantity, not the stored status. Only delivered/closed needs are
+  // excluded, matching commit_offer's rejections (BUG 11).
   const canCommit =
     profile &&
     (profile.role === 'ngo' || profile.role === 'donor') &&
-    need.status === 'open' &&
+    need.status !== 'delivered' &&
+    need.status !== 'closed' &&
     remaining > 0;
 
   // All of my offers on this need, not just the first one: a user can commit
