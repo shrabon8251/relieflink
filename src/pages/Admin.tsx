@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { fetchAreas, fetchNeeds, fetchAllOffers, computeStats, updateNeedStatus, recomputeNeedStatus, clearDispute } from '../lib/data';
 import { areaCoverage } from '../lib/priority';
-import type { Area, Need, Offer } from '../lib/types';
+import type { Area, Need, NeedStatus, Offer } from '../lib/types';
 import { CATEGORY_LABELS, DISASTER_LABELS, STATUS_LABELS } from '../lib/types';
 
 export default function Admin() {
@@ -14,6 +14,8 @@ export default function Admin() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [adminStatus, setAdminStatus] = useState<'all' | NeedStatus>('all');
+  const [search, setSearch] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -66,6 +68,22 @@ export default function Admin() {
         .reduce((sum, n) => sum + n.quantity - (n.offers ?? []).reduce((s, o) => s + o.quantity, 0), 0),
     [needs],
   );
+
+  // Admin search + status filter (BUG 44): the search matches the need
+  // title, district or upazila (case-insensitive substring) and combines
+  // with the status filter — both apply. There was no status filter on
+  // this list before; it uses the same options as the Dashboard's.
+  const filteredNeeds = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return needs.filter(
+      (n) =>
+        (adminStatus === 'all' || n.status === adminStatus) &&
+        (q === '' ||
+          n.item.toLowerCase().includes(q) ||
+          (n.area?.district ?? '').toLowerCase().includes(q) ||
+          (n.area?.upazila ?? '').toLowerCase().includes(q)),
+    );
+  }, [needs, adminStatus, search]);
 
   const handleClose = async (need: Need) => {
     // Closing a need that still has unmet demand, or delivered-but-unverified
@@ -189,7 +207,7 @@ export default function Admin() {
             { label: 'Areas affected', value: stats.areasAffected },
             { label: 'Families affected', value: stats.familiesAffected },
             { label: 'Needs open', value: stats.needsOpen },
-            { label: 'Needs matched', value: stats.needsMatched },
+            { label: 'Needs committed', value: stats.needsMatched },
             { label: 'Needs delivered', value: stats.needsDelivered },
             { label: 'Active NGOs', value: stats.activeNgos },
           ].map((t) => (
@@ -199,6 +217,12 @@ export default function Admin() {
             </div>
           ))}
         </div>
+      )}
+      {stats && (
+        <p className="mt-2 text-xs text-stone-500">
+          Open = still needs help · Committed = promised or on its way · Delivered = received.
+          The three add up to every need on the board — closed needs are not in these counts.
+        </p>
       )}
 
       <h2 className="mt-8 text-xl font-bold text-stone-900">Partnership impact</h2>
@@ -258,8 +282,40 @@ export default function Admin() {
       </div>
 
       <h2 className="mt-8 text-xl font-bold text-stone-900">All needs</h2>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <label className="min-w-0 flex-1">
+          <span className="sr-only">Search needs</span>
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search needs — title, district, upazila…"
+            className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+          />
+        </label>
+        <label className="block">
+          <span className="sr-only">Status</span>
+          <select
+            value={adminStatus}
+            onChange={(e) => setAdminStatus(e.target.value as 'all' | NeedStatus)}
+            className="rounded-lg border border-stone-300 px-3 py-2 text-sm"
+          >
+            <option value="all">All statuses</option>
+            <option value="open">Open</option>
+            <option value="committed">Committed</option>
+            <option value="in_transit">In transit</option>
+            <option value="delivered">Delivered</option>
+            <option value="closed">Closed</option>
+          </select>
+        </label>
+        <p className="text-sm text-stone-600">
+          {filteredNeeds.length === needs.length
+            ? `${needs.length} needs shown`
+            : `${filteredNeeds.length} of ${needs.length} needs shown`}
+        </p>
+      </div>
       <div className="mt-3 space-y-3">
-        {needs.map((n) => (
+        {filteredNeeds.map((n) => (
           <div key={n.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
@@ -280,6 +336,11 @@ export default function Admin() {
             </button>
           </div>
         ))}
+        {filteredNeeds.length === 0 && (
+          <p className="rounded-xl border border-dashed border-stone-300 bg-white p-6 text-center text-sm text-stone-500">
+            No needs match this search or filter.
+          </p>
+        )}
       </div>
 
       <h2 className="mt-8 text-xl font-bold text-stone-900">All offers</h2>

@@ -5,7 +5,7 @@ export default function StatsBar({ stats }: { stats: ImpactStats }) {
     { label: 'Areas affected', value: stats.areasAffected.toLocaleString() },
     { label: 'Families affected', value: stats.familiesAffected.toLocaleString() },
     { label: 'Needs open', value: stats.needsOpen.toLocaleString() },
-    { label: 'Needs matched', value: stats.needsMatched.toLocaleString() },
+    { label: 'Needs committed', value: stats.needsMatched.toLocaleString() },
     { label: 'Needs delivered', value: stats.needsDelivered.toLocaleString() },
     { label: 'Active NGOs', value: stats.activeNgos.toLocaleString() },
   ];

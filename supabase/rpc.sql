@@ -304,6 +304,68 @@ $$;
 
 grant execute on function public.dispute_offer(uuid, text) to authenticated;
 
+-- Compatibility shim (migrate-v08) for pre-push-10 clients: re-creates
+-- the old need-level confirm_delivery(p_need_id) that migrate-v05
+-- dropped. Old builds (cached tab, Netlify v6, old Vercel URL) still
+-- call it; without this function their "Confirm received" fails with
+-- "Could not find the function public.confirm_delivery(p_need_id) in
+-- the schema cache" and the need can never complete. New clients use
+-- confirm_offer/dispute_offer and never call this. The shim confirms
+-- every confirmable delivered offer on the need under the same rules
+-- as confirm_offer, and verifies the need only when EVERY offer on it
+-- is confirmed.
+create or replace function public.confirm_delivery(
+  p_need_id uuid
+) returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_caller uuid := auth.uid();
+  v_posted_by uuid;
+begin
+  if v_caller is null then
+    raise exception 'Not signed in';
+  end if;
+
+  -- Lock the need row so concurrent confirms are serialised.
+  select posted_by into v_posted_by
+    from public.needs where id = p_need_id
+    for update;
+
+  if not found then
+    raise exception 'Need not found';
+  end if;
+
+  if v_posted_by <> v_caller then
+    raise exception 'Only the community member who posted this need can confirm delivery';
+  end if;
+
+  -- Confirm every delivered offer that can still be confirmed.
+  -- Disputed offers are skipped (never confirmed here); non-delivered
+  -- offers are untouched.
+  update public.offers
+     set confirmed = true
+   where need_id = p_need_id
+     and status = 'delivered'
+     and confirmed = false
+     and dispute_reason is null;
+
+  -- The need is verified only when EVERY offer on it is confirmed, so
+  -- one NGO's confirmed delivery never verifies another NGO's share —
+  -- the same all-confirmed rule as confirm_offer.
+  if not exists (
+    select 1 from public.offers
+    where need_id = p_need_id and confirmed = false
+  ) then
+    update public.needs set verified = true where id = p_need_id;
+  end if;
+end;
+$$;
+
+grant execute on function public.confirm_delivery(uuid) to authenticated;
+
 -- Public numbers for the landing page. No profile rows are exposed —
 -- the NGO count comes from the orgs that actually committed relief.
 -- Safe to call without logging in.
@@ -317,12 +379,15 @@ as $$
     'areasAffected', (select count(*) from public.affected_areas),
     'familiesAffected', (select coalesce(sum(families_affected), 0) from public.affected_areas),
     'needsOpen', (select count(*) from public.needs where status = 'open'),
-    -- A need delivered + verified and later closed by an admin still counts
-    -- as matched and delivered (BUG-V24): closing it must not erase the
-    -- delivery from the impact stats. Only verified closures count, so a
-    -- need closed without delivery stays unmatched — the same discriminator
-    -- as areaCoverage (BUG-V05) and the NeedCard "Delivered" pill.
-    'needsMatched', (select count(*) from public.needs where status in ('committed', 'in_transit', 'delivered') or (status = 'closed' and verified)),
+    -- Non-overlapping headline buckets (friend report 14:47): "Matched"
+    -- used to count committed + in_transit + DELIVERED, so the headline
+    -- read "9 open + 7 matched + 3 delivered = 19 vs 16 needs". Now it
+    -- counts only committed + in_transit, so Open + Matched + Delivered
+    -- sums exactly to the needs on the board. A delivered + verified need
+    -- later closed by an admin stays in Delivered (BUG-V24) but leaves
+    -- Matched — it is no longer merely promised. Keep in sync with
+    -- computeStats in src/lib/data.ts.
+    'needsMatched', (select count(*) from public.needs where status in ('committed', 'in_transit')),
     'needsDelivered', (select count(*) from public.needs where status = 'delivered' or (status = 'closed' and verified)),
     'activeNgos', (select count(distinct org_name) from public.offers)
   );

@@ -648,11 +648,16 @@ export interface ImpactStats {
 export function computeStats(areas: Area[], needs: Need[], offers: Offer[]): ImpactStats {
   const familiesAffected = areas.reduce((sum, a) => sum + a.families_affected, 0);
   const needsOpen = needs.filter((n) => n.status === 'open').length;
+  // Non-overlapping headline buckets (friend report 14:47): "Matched"
+  // used to count committed + in_transit + DELIVERED, so the headline
+  // read "9 open + 7 matched + 3 delivered = 19 vs 16 needs" — the
+  // Delivered bucket was counted twice. Now Matched counts only
+  // committed + in_transit, so Open + Matched + Delivered sums exactly
+  // to the needs on the board (closed needs sit outside all three).
+  // The public_stats RPC in supabase/rpc.sql uses the same rule — keep
+  // the two in sync; the live RPC still needs re-running after this.
   const needsMatched = needs.filter(
-    (n) =>
-      n.status === 'committed' ||
-      n.status === 'in_transit' ||
-      n.status === 'delivered',
+    (n) => n.status === 'committed' || n.status === 'in_transit',
   ).length;
   const needsDelivered = needs.filter((n) => n.status === 'delivered').length;
   const activeNgos = new Set(offers.map((o) => o.org_name)).size;

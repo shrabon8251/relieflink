@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import AreaMap from '../components/AreaMap';
 import NeedCard from '../components/NeedCard';
 import StatsBar from '../components/StatsBar';
@@ -9,6 +9,27 @@ import type { Area, Need, Offer, NeedCategory, NeedStatus, Urgency } from '../li
 import { areaLabel } from '../lib/types';
 import type { ImpactStats } from '../lib/data';
 import { useAuth } from '../lib/auth';
+
+// Shareable filters (BUG 49): the URL query params ARE the filter state
+// (?category=food&status=open&urgency=urgent&area=<area id>), read fresh
+// on every render — never cached in component state. That keeps the URL
+// and the filters from drifting apart: a pasted link, a reload, or
+// back/forward all apply, and changing a filter updates the URL
+// (replace, no reload, no new history entry). Invalid values fall back
+// to 'all'.
+function parseCategory(v: string | null): 'all' | NeedCategory {
+  return v === 'food' || v === 'water' || v === 'medicine' || v === 'shelter' || v === 'boat' || v === 'clothes'
+    ? v
+    : 'all';
+}
+function parseStatus(v: string | null): 'all' | NeedStatus {
+  return v === 'open' || v === 'committed' || v === 'in_transit' || v === 'delivered' || v === 'closed'
+    ? v
+    : 'all';
+}
+function parseUrgency(v: string | null): 'all' | Urgency {
+  return v === 'urgent' || v === 'high' || v === 'normal' ? v : 'all';
+}
 
 export default function Dashboard() {
   const { profile } = useAuth();
@@ -24,10 +45,21 @@ export default function Dashboard() {
   const [offers, setOffers] = useState<Offer[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [category, setCategory] = useState<'all' | NeedCategory>('all');
-  const [status, setStatus] = useState<'all' | NeedStatus>('all');
-  const [urgency, setUrgency] = useState<'all' | Urgency>('all');
-  const [areaId, setAreaId] = useState<string>('all');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const category = parseCategory(searchParams.get('category'));
+  const status = parseStatus(searchParams.get('status'));
+  const urgency = parseUrgency(searchParams.get('urgency'));
+  const areaParam = searchParams.get('area') ?? 'all';
+
+  // Changing a filter writes the URL (replace); the filters above read
+  // it back on the next render, so there is exactly one source of truth.
+  const updateFilter = (key: 'category' | 'status' | 'urgency' | 'area', value: string) => {
+    const params = new URLSearchParams(searchParams);
+    if (value === 'all') params.delete(key);
+    else params.set(key, value);
+    setSearchParams(params, { replace: true });
+  };
+  const clearFilters = () => setSearchParams(new URLSearchParams(), { replace: true });
 
   const load = useCallback(async () => {
     setError(null);
@@ -56,6 +88,19 @@ export default function Dashboard() {
     return () => window.clearInterval(id);
   }, [load]);
 
+  // The area param may hold an id or a district name; resolve it against
+  // the loaded areas during render. An id that matches an area wins;
+  // otherwise a district name matching exactly one area resolves to it;
+  // anything else becomes 'all'.
+  const effectiveAreaId = useMemo(() => {
+    if (areaParam === 'all' || areas.length === 0) return areaParam;
+    if (areas.some((a) => a.id === areaParam)) return areaParam;
+    const byDistrict = areas.filter(
+      (a) => a.district.toLowerCase() === areaParam.toLowerCase(),
+    );
+    return byDistrict.length === 1 ? byDistrict[0].id : 'all';
+  }, [areas, areaParam]);
+
   const stats: ImpactStats | null = useMemo(
     () => (areas.length ? computeStats(areas, needs, offers) : null),
     [areas, needs, offers],
@@ -70,14 +115,22 @@ export default function Dashboard() {
 
   const filtered = useMemo(
     () =>
-      needs.filter(
-        (n) =>
-          (category === 'all' || n.category === category) &&
-          (status === 'all' || n.status === status) &&
-          (urgency === 'all' || n.urgency === urgency) &&
-          (areaId === 'all' || n.area_id === areaId),
-      ),
-    [needs, category, status, urgency, areaId],
+      needs
+        .filter(
+          (n) =>
+            (category === 'all' || n.category === category) &&
+            (status === 'all' || n.status === status) &&
+            (urgency === 'all' || n.urgency === urgency) &&
+            (effectiveAreaId === 'all' || n.area_id === effectiveAreaId),
+        )
+        // Deterministic order (BUG 49): fetchNeeds already returns
+        // newest-first, but equal created_at values can shuffle between
+        // refreshes — tie-break on id so the order is stable.
+        .sort(
+          (a, b) =>
+            b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id),
+        ),
+    [needs, category, status, urgency, effectiveAreaId],
   );
 
   return (
@@ -117,6 +170,12 @@ export default function Dashboard() {
           <StatsBar stats={stats} />
         ) : (
           <p className="text-sm text-stone-500">Loading numbers…</p>
+        )}
+        {stats && (
+          <p className="mt-2 text-xs text-stone-500">
+            Open = still needs help · Committed = promised or on its way · Delivered = received.
+            The three add up to every need on the board — closed needs are not in these counts.
+          </p>
         )}
       </div>
 
@@ -184,7 +243,7 @@ export default function Dashboard() {
           <span className="text-xs font-semibold text-stone-600">Category</span>
           <select
             value={category}
-            onChange={(e) => setCategory(e.target.value as 'all' | NeedCategory)}
+            onChange={(e) => updateFilter('category', e.target.value)}
             className="mt-1 w-full max-w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
           >
             <option value="all">All categories</option>
@@ -200,7 +259,7 @@ export default function Dashboard() {
           <span className="text-xs font-semibold text-stone-600">Status</span>
           <select
             value={status}
-            onChange={(e) => setStatus(e.target.value as 'all' | NeedStatus)}
+            onChange={(e) => updateFilter('status', e.target.value)}
             className="mt-1 w-full max-w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
           >
             <option value="all">All statuses</option>
@@ -215,7 +274,7 @@ export default function Dashboard() {
           <span className="text-xs font-semibold text-stone-600">Urgency</span>
           <select
             value={urgency}
-            onChange={(e) => setUrgency(e.target.value as 'all' | Urgency)}
+            onChange={(e) => updateFilter('urgency', e.target.value)}
             className="mt-1 w-full max-w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
           >
             <option value="all">All urgencies</option>
@@ -227,8 +286,8 @@ export default function Dashboard() {
         <label className="block min-w-0 max-w-full">
           <span className="text-xs font-semibold text-stone-600">Area</span>
           <select
-            value={areaId}
-            onChange={(e) => setAreaId(e.target.value)}
+            value={effectiveAreaId}
+            onChange={(e) => updateFilter('area', e.target.value)}
             className="mt-1 w-full max-w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
           >
             <option value="all">All areas</option>
@@ -240,12 +299,7 @@ export default function Dashboard() {
           </select>
         </label>
         <button
-          onClick={() => {
-            setCategory('all');
-            setStatus('all');
-            setUrgency('all');
-            setAreaId('all');
-          }}
+          onClick={clearFilters}
           className="self-end rounded-lg border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100"
         >
           Clear filters
@@ -261,7 +315,15 @@ export default function Dashboard() {
       {loading && <p className="mt-6 text-sm text-stone-500">Loading needs…</p>}
       {error && <p className="mt-6 text-sm text-red-600">{error}</p>}
 
-      <div className="mt-6 grid gap-4 md:grid-cols-2">
+      {!loading && (
+        <p className="mt-6 text-sm text-stone-600">
+          {filtered.length === needs.length
+            ? `${needs.length} needs shown`
+            : `${filtered.length} of ${needs.length} needs shown`}
+        </p>
+      )}
+
+      <div className="mt-3 grid gap-4 md:grid-cols-2">
         {filtered.map((need) => (
           <NeedCard key={need.id} need={need} allNeeds={needs} onChanged={load} />
         ))}
