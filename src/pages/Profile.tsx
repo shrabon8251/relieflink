@@ -5,6 +5,9 @@ import { useAuth } from '../lib/auth';
 import {
   MAX_AVATAR_BYTES,
   fetchProfileById,
+  hasCommittedToOwner,
+  maskEmail,
+  maskPhone,
   removeProfilePhoto,
   updateProfile,
   uploadProfilePhoto,
@@ -39,6 +42,10 @@ export default function Profile() {
   const [other, setOther] = useState<Profile | null>(null);
   const [otherLoading, setOtherLoading] = useState(false);
   const [otherMissing, setOtherMissing] = useState(false);
+  // Profile privacy (bug 41): contact is shown in full only to the owner,
+  // an admin, or someone who committed relief to one of this person's
+  // needs. Null while the commitment check is still running.
+  const [canSeeContact, setCanSeeContact] = useState<boolean | null>(null);
 
   // Own-profile form state, seeded from the signed-in profile.
   const [name, setName] = useState(profile?.name ?? '');
@@ -60,17 +67,22 @@ export default function Profile() {
   const viewingOther = Boolean(id && profile && id !== profile.id);
 
   useEffect(() => {
-    if (!viewingOther || !id) return;
+    if (!viewingOther || !id || !profile) return;
     setOtherLoading(true);
     setOtherMissing(false);
-    fetchProfileById(id)
-      .then((p) => {
-        if (p) setOther(p);
-        else setOtherMissing(true);
+    setCanSeeContact(null);
+    Promise.all([fetchProfileById(id), hasCommittedToOwner(profile.id, id)])
+      .then(([p, committed]) => {
+        if (p) {
+          setOther(p);
+          setCanSeeContact(profile.role === 'admin' || committed);
+        } else {
+          setOtherMissing(true);
+        }
       })
       .catch(() => setOtherMissing(true))
       .finally(() => setOtherLoading(false));
-  }, [viewingOther, id]);
+  }, [viewingOther, id, profile]);
 
   // Looking at your own id through /profile/:id is the same page as
   // /profile — keep one canonical edit URL.
@@ -79,7 +91,7 @@ export default function Profile() {
   }
 
   if (viewingOther) {
-    if (otherLoading) {
+    if (otherLoading || (other && canSeeContact === null)) {
       return <p className="mx-auto max-w-xl px-4 py-12 text-sm text-stone-500">Loading profile…</p>;
     }
     if (otherMissing || !other) {
@@ -121,9 +133,13 @@ export default function Profile() {
               <dt className="w-24 shrink-0 font-semibold text-stone-500">Contact</dt>
               <dd className="text-stone-800">
                 {other.phone ? (
-                  <a href={`tel:${other.phone}`} className="font-medium text-emerald-700 hover:underline">
-                    {other.phone}
-                  </a>
+                  canSeeContact ? (
+                    <a href={`tel:${other.phone}`} className="font-medium text-emerald-700 hover:underline">
+                      {other.phone}
+                    </a>
+                  ) : (
+                    <span>{maskPhone(other.phone)}</span>
+                  )
                 ) : (
                   <span className="text-stone-500">No contact number added yet</span>
                 )}
@@ -131,9 +147,14 @@ export default function Profile() {
             </div>
             <div className="flex gap-2">
               <dt className="w-24 shrink-0 font-semibold text-stone-500">Email</dt>
-              <dd className="text-stone-800">{other.email}</dd>
+              <dd className="text-stone-800">{canSeeContact ? other.email : maskEmail(other.email)}</dd>
             </div>
           </dl>
+          {!canSeeContact && (
+            <p className="mt-4 rounded-lg bg-stone-50 px-3 py-2 text-sm text-stone-600">
+              Contact details are shared once you commit to help them.
+            </p>
+          )}
           {other.about && (
             <p className="mt-4 rounded-lg bg-stone-50 px-3 py-2 text-sm text-stone-700">{other.about}</p>
           )}

@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../lib/auth';
 import { DISTRICTS } from '../lib/districts';
 import { commitOffer, fetchAreas, fetchNeeds } from '../lib/data';
-import { areaCoverage } from '../lib/priority';
+import { areaCoverage, remainingQty } from '../lib/priority';
 import { buildPlan } from '../lib/allocation';
-import type { FairSharePlan, StockInput } from '../lib/allocation';
+import type { FairSharePlan, PlanRow, StockInput } from '../lib/allocation';
 import { areaLabel, CATEGORY_LABELS } from '../lib/types';
 import type { Area, Need, NeedCategory } from '../lib/types';
 
@@ -33,6 +33,7 @@ export default function FairSharePlanner() {
 
   const [committing, setCommitting] = useState(false);
   const [committed, setCommitted] = useState(false);
+  const [committingRow, setCommittingRow] = useState<string | null>(null);
   const [rowStatus, setRowStatus] = useState<Record<string, { state: 'done' | 'failed'; message?: string }>>({});
 
   useEffect(() => {
@@ -65,6 +66,33 @@ export default function FairSharePlanner() {
     return map;
   }, [areas, needs]);
 
+  // Units the stock can be counted in: only the units open needs in the
+  // chosen category actually use. A free-text unit let "1,000 packets"
+  // of stock allocate 300 kg of cooking oil as if it were 300 packets.
+  // The plan only ever covers needs measured in the chosen unit.
+  const availableUnits = useMemo(() => {
+    const units = [
+      ...new Set(
+        needs
+          .filter((n) => n.category === category && n.status === 'open' && remainingQty(n) > 0)
+          .map((n) => n.unit),
+      ),
+    ];
+    return units.length ? units : ['packets'];
+  }, [needs, category]);
+
+  const handleCategoryChange = (c: NeedCategory) => {
+    setCategory(c);
+    const units = [
+      ...new Set(
+        needs
+          .filter((n) => n.category === c && n.status === 'open' && remainingQty(n) > 0)
+          .map((n) => n.unit),
+      ),
+    ];
+    setUnit(units[0] ?? 'packets');
+  };
+
   const canPlan = profile?.role === 'ngo' || profile?.role === 'donor';
 
   const handleBuild = () => {
@@ -82,11 +110,48 @@ export default function FairSharePlanner() {
     setPlan(buildPlan(stock, needs, areas, coverageByAreaId));
   };
 
+  // Commit one plan row on its own, through the same commitOffer as a
+  // manual commit (NGO/donor only, contact number required, no
+  // over-commit). Rows already committed are skipped by Commit all.
+  const handleCommitRow = async (row: PlanRow) => {
+    if (!profile || !plan || committing || committed || committingRow) return;
+    setCommittingRow(row.need.id);
+    try {
+      await commitOffer(
+        {
+          need_id: row.need.id,
+          quantity: row.allocated,
+          note: `FairShare plan from ${planStock?.fromDistrict ?? ''} — score ${row.score.toFixed(1)}`,
+        },
+        profile,
+      );
+      setRowStatus((prev) => ({ ...prev, [row.need.id]: { state: 'done' } }));
+      // Reload so a later commit sees the fresh remaining quantities.
+      try {
+        setNeeds(await fetchNeeds());
+      } catch {
+        // The commit already landed; a stale list is a display issue only.
+      }
+    } catch (err) {
+      setRowStatus((prev) => ({
+        ...prev,
+        [row.need.id]: { state: 'failed', message: err instanceof Error ? err.message : 'Commit failed.' },
+      }));
+    } finally {
+      setCommittingRow(null);
+    }
+  };
+
   const handleCommitAll = async () => {
     if (!plan || !profile || committing || committed) return;
     setCommitting(true);
     const next: Record<string, { state: 'done' | 'failed'; message?: string }> = {};
     for (const row of plan.rows) {
+      // A row committed on its own is not committed twice.
+      if (rowStatus[row.need.id]?.state === 'done') {
+        next[row.need.id] = { state: 'done' };
+        continue;
+      }
       try {
         await commitOffer(
           {
@@ -147,7 +212,7 @@ export default function FairSharePlanner() {
             <span className="text-xs font-semibold text-stone-600">Category</span>
             <select
               value={category}
-              onChange={(e) => setCategory(e.target.value as NeedCategory)}
+              onChange={(e) => handleCategoryChange(e.target.value as NeedCategory)}
               className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
             >
               {(Object.keys(CATEGORY_LABELS) as NeedCategory[]).map((c) => (
@@ -170,13 +235,17 @@ export default function FairSharePlanner() {
           </label>
           <label className="block">
             <span className="text-xs font-semibold text-stone-600">Unit</span>
-            <input
-              type="text"
-              value={unit}
+            <select
+              value={availableUnits.includes(unit) ? unit : availableUnits[0]}
               onChange={(e) => setUnit(e.target.value)}
-              placeholder="packets"
               className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
-            />
+            >
+              {availableUnits.map((u) => (
+                <option key={u} value={u}>
+                  {u}
+                </option>
+              ))}
+            </select>
           </label>
           <label className="block">
             <span className="text-xs font-semibold text-stone-600">Travelling from (district)</span>
@@ -226,11 +295,22 @@ export default function FairSharePlanner() {
                   {plan.equity.leastBeforeArea !== plan.equity.leastAfterArea
                     ? ` → ${plan.equity.leastAfterArea}`
                     : ''}
-                  ). Families reached: {plan.equity.familiesReached.toLocaleString()}.
+                  ). Families reached: {plan.equity.familiesReached.toLocaleString()}
+                  {plan.equity.familiesReachedDetail.length > 0 &&
+                    ` — ${plan.equity.familiesReachedDetail
+                      .map(
+                        (d) =>
+                          `${d.district} ${d.families.toLocaleString()} × ${d.pct}% = ${d.reached.toLocaleString()}`,
+                      )
+                      .join(' + ')}`}
+                  .
                 </p>
                 <p className="mt-1 text-xs text-stone-500">
-                  Quantities are counted in each need&apos;s own unit; the stock total is in {planStock.unit}.
-                  The travelling-from district is shown on the plan — it does not change the score.
+                  Every quantity in this plan is in {planStock.unit} — the plan only covers
+                  needs measured in {planStock.unit}; needs in other units are not part of
+                  this plan. Families reached counts each area once, scaled by its coverage
+                  after this plan. The travelling-from district is shown on the plan — it
+                  does not change the score.
                 </p>
               </div>
 
@@ -264,9 +344,28 @@ export default function FairSharePlanner() {
                             {st?.state === 'done' ? (
                               <span className="font-semibold text-emerald-700">Committed ✓</span>
                             ) : st?.state === 'failed' ? (
-                              <span className="text-red-700">Failed: {st.message}</span>
+                              <span className="space-x-2">
+                                <span className="text-red-700">Failed: {st.message}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCommitRow(row)}
+                                  disabled={!canPlan || committing || committed || committingRow !== null}
+                                  className="rounded-lg bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                                >
+                                  Retry
+                                </button>
+                              </span>
+                            ) : committingRow === row.need.id ? (
+                              <span className="text-stone-500">Committing…</span>
                             ) : (
-                              <span className="text-stone-500">—</span>
+                              <button
+                                type="button"
+                                onClick={() => handleCommitRow(row)}
+                                disabled={!canPlan || committing || committed || committingRow !== null}
+                                className="rounded-lg bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                              >
+                                Commit
+                              </button>
                             )}
                           </td>
                         </tr>

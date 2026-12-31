@@ -42,6 +42,10 @@ export interface EquitySummary {
   leastBeforeArea: string;
   leastAfterArea: string;
   familiesReached: number;
+  // How familiesReached was computed, one line per area the plan
+  // touched: families x post-plan coverage. Shown on the planner so
+  // the number is checkable, not a black box.
+  familiesReachedDetail: { district: string; families: number; pct: number; reached: number }[];
   totalAllocated: number;
   stockLeft: number;
 }
@@ -107,9 +111,12 @@ export function fairShareReason(
 
 // Greedy plan: highest score first, min(remaining, stock left) per need.
 // Never exceeds a need's remaining quantity or the total stock. Needs in
-// other categories, non-open needs, and fully covered needs are never
-// in the plan. `coverageByAreaId` maps area id -> covered fraction 0..1;
-// an area missing from the map counts as 0% covered.
+// other categories, needs in a DIFFERENT UNIT than the stock, non-open
+// needs, and fully covered needs are never in the plan: 300 kg of cooking
+// oil is not 300 packets, and adding them together (500 packets + 300 kg
+// = "800") would be a meaningless number. `coverageByAreaId` maps area
+// id -> covered fraction 0..1; an area missing from the map counts as
+// 0% covered.
 export function buildPlan(
   stock: StockInput,
   needs: Need[],
@@ -118,18 +125,28 @@ export function buildPlan(
   now: Date = new Date(),
 ): FairSharePlan {
   const areaById = new Map(areas.map((a) => [a.id, a]));
+  const stockUnit = stock.unit.trim().toLowerCase();
   const candidates = needs
-    .filter((n) => n.status === 'open' && n.category === stock.category && remainingQty(n) > 0)
+    .filter(
+      (n) =>
+        n.status === 'open' &&
+        n.category === stock.category &&
+        n.unit.trim().toLowerCase() === stockUnit &&
+        remainingQty(n) > 0,
+    )
     .map((n) => {
       const area = areaById.get(n.area_id);
       const coverage = coverageByAreaId[n.area_id] ?? 0;
-      return { need: n, area, score: fairShareScore(n, area, coverage, now) };
+      return { need: n, area, coverage, score: fairShareScore(n, area, coverage, now) };
     })
-    // Highest score first; ties break by most still needed, then by item
-    // name, so the same input always builds the same plan.
+    // Highest score first; ties prefer the least-covered area (the
+    // score already rewards uncovered areas, but two needs can still
+    // tie), then most still needed, then item name, so the same input
+    // always builds the same plan.
     .sort(
       (a, b) =>
         b.score - a.score ||
+        a.coverage - b.coverage ||
         remainingQty(b.need) - remainingQty(a.need) ||
         a.need.item.localeCompare(b.need.item),
     );
@@ -186,15 +203,26 @@ export function buildPlan(
     (m, b) => (b.afterPct < m.afterPct ? b : m),
     beforeAfter[0] ?? { beforePct: 0, afterPct: 0, area: { district: '—' } as Area },
   );
-  // Each area counts once, even when the plan fully covers two of its
-  // needs — families are people, not line items.
+  // "Families reached" by this plan — per area, families x the area's
+  // coverage AFTER the plan, summed over the areas the plan touched.
+  // Crediting a whole area's families for one covered need overstated
+  // the number (Feni has 12,000 families but only 1 of its 3 needs is
+  // covered by a food plan, so the plan reaches 12,000 x 33%, not
+  // 12,000). Each area counts once, scaled by its coverage, so a family
+  // covered by two needs in the same area is never counted twice.
   const reachedAreaIds = new Set(
     rows.filter((r) => r.allocated >= remainingQty(r.need) && r.area).map((r) => r.area!.id),
   );
-  const familiesReached = [...reachedAreaIds].reduce(
-    (sum, id) => sum + (areaById.get(id)?.families_affected ?? 0),
-    0,
-  );
+  const afterPctByAreaId = new Map(beforeAfter.map((b) => [b.area.id, b.afterPct]));
+  const familiesReachedDetail = [...reachedAreaIds]
+    .map((id) => {
+      const area = areaById.get(id);
+      const pct = afterPctByAreaId.get(id) ?? 0;
+      const families = area?.families_affected ?? 0;
+      return { district: area?.district ?? '—', families, pct, reached: Math.round((families * pct) / 100) };
+    })
+    .sort((a, b) => a.district.localeCompare(b.district));
+  const familiesReached = familiesReachedDetail.reduce((sum, d) => sum + d.reached, 0);
 
   return {
     rows,
@@ -205,6 +233,7 @@ export function buildPlan(
       leastBeforeArea: leastBefore.area.district,
       leastAfterArea: leastAfter.area.district,
       familiesReached,
+      familiesReachedDetail,
       totalAllocated,
       stockLeft,
     },

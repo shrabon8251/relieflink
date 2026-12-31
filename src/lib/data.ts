@@ -299,8 +299,11 @@ export async function commitOffer(input: NewOfferInput, profile: Profile): Promi
   if (need && (need.status === 'delivered' || need.status === 'closed')) {
     throw new Error('This need is no longer open');
   }
+  // A disputed offer is relief that never arrived — it does not count
+  // toward the need, so a top-up commit after a dispute is not blocked
+  // by the disputed quantity ("Only 0 still needed").
   const committed = loadDemoOffers()
-    .filter((o) => o.need_id === input.need_id)
+    .filter((o) => o.need_id === input.need_id && !o.dispute_reason)
     .reduce((sum, o) => sum + o.quantity, 0);
   const remaining = need ? need.quantity - committed : 0;
   if (input.quantity > remaining) {
@@ -381,14 +384,19 @@ export async function updateOfferStatus(offerId: string, status: OfferStatus): P
 // Exported so Admin Reopen can use the same rule instead of blindly
 // writing 'open' (BUG-V33): a fully delivered + verified need reopened
 // must come back as 'delivered', not 'open'.
+// A disputed offer is relief that never arrived: it counts neither as
+// delivered nor as committed. Before this, a need whose only delivery
+// was disputed stayed 'delivered' — stranded, with no reopen or
+// top-up path — because the disputed offer still counted in both sums.
 export function recomputeNeedStatus(need: Need, offers: Offer[]): NeedStatus {
   if (need.status === 'closed') return 'closed';
-  const deliveredQty = offers
+  const effective = offers.filter((o) => !o.dispute_reason);
+  const deliveredQty = effective
     .filter((o) => o.status === 'delivered')
     .reduce((sum, o) => sum + o.quantity, 0);
-  const totalQty = offers.reduce((sum, o) => sum + o.quantity, 0);
+  const totalQty = effective.reduce((sum, o) => sum + o.quantity, 0);
   if (deliveredQty >= need.quantity) return 'delivered';
-  if (totalQty >= need.quantity && offers.some((o) => o.status === 'in_transit')) {
+  if (totalQty >= need.quantity && effective.some((o) => o.status === 'in_transit')) {
     return 'in_transit';
   }
   if (totalQty >= need.quantity) return 'committed';
@@ -465,17 +473,29 @@ export async function disputeOffer(offerId: string, reason: string, profile: Pro
   }
   offer.dispute_reason = trimmed;
   saveDemoOffers(offers);
+  // A dispute reopens the need: the disputed quantity is still needed,
+  // so the status recomputes with the disputed offer excluded — a need
+  // whose only delivery was disputed goes back to Open with its full
+  // quantity still needed, and the top-up commit button comes back.
+  // Same recompute the live dispute_offer RPC does (migrate-v12).
+  const needOffers = offers.filter((o) => o.need_id === offer.need_id);
+  const needs = loadDemoNeeds().map((n) =>
+    n.id === need.id ? { ...n, status: recomputeNeedStatus(n, needOffers) } : n,
+  );
+  saveDemoNeeds(needs);
 }
 
 // An admin clears a dispute so the poster can confirm or re-dispute
-// the offer. Live, the "admin offers update" RLS policy allows this;
-// demo mode checks the role here instead.
+// the offer. Live, the clear_dispute RPC (migrate-v12) clears it and
+// recomputes the need status — clearing the dispute on a need that a
+// dispute had reopened restores 'delivered', because the delivery
+// stands again. A plain update cannot do that: confirm_offer never
+// touches the need status, so without the recompute the need would sit
+// at 'open' even after the poster confirms. Demo mode checks the role
+// here instead and recomputes with the same helper.
 export async function clearDispute(offerId: string, profile: Profile): Promise<void> {
   if (isSupabaseConfigured && supabase) {
-    const { error } = await supabase
-      .from('offers')
-      .update({ dispute_reason: null })
-      .eq('id', offerId);
+    const { error } = await supabase.rpc('clear_dispute', { p_offer_id: offerId });
     if (error) throw new Error(error.message);
     return;
   }
@@ -487,6 +507,11 @@ export async function clearDispute(offerId: string, profile: Profile): Promise<v
   if (!offer) throw new Error('Offer not found');
   offer.dispute_reason = null;
   saveDemoOffers(offers);
+  const needOffers = offers.filter((o) => o.need_id === offer.need_id);
+  const needs = loadDemoNeeds().map((n) =>
+    n.id === offer.need_id ? { ...n, status: recomputeNeedStatus(n, needOffers) } : n,
+  );
+  saveDemoNeeds(needs);
 }
 
 // Admin delete (migrate-v11, bug 44): an admin deletes a wrong need
@@ -568,6 +593,51 @@ export async function fetchProfileById(id: string): Promise<Profile | null> {
   }
   // An edited profile survives logout in the demo-profiles store.
   return getDemoProfile(id) ?? DEMO_PROFILES.find((p) => p.id === id) ?? null;
+}
+
+// Profile privacy (friend's report, bug 41): a profile's phone and email
+// are shown in full only to the owner, an admin, or someone who committed
+// relief to one of that person's needs. Everyone else sees masked contact.
+// Note the "read profiles" policy (migrate-v06) still returns the full row
+// to any logged-in user, so this is presentation-layer masking — a
+// determined caller could still read the row through the API; the UI never
+// shows it unmasked. No migration was invented for this fix.
+export function maskPhone(phone: string): string {
+  if (phone.length <= 4) return '•'.repeat(phone.length);
+  return phone.slice(0, 4) + '•'.repeat(phone.length - 4);
+}
+
+export function maskEmail(email: string): string {
+  const at = email.indexOf('@');
+  if (at <= 0) return `${email.slice(0, 1) || ''}•••`;
+  const domain = email.slice(at + 1);
+  const lastDot = domain.lastIndexOf('.');
+  const tld = lastDot >= 0 ? domain.slice(lastDot + 1) : domain;
+  return `${email[0]}•••@•••.${tld}`;
+}
+
+// Has the viewer committed relief to a need posted by the owner?
+// Live: the "read offers" policy lets any logged-in user read offers, so
+// a targeted needs+offers query answers this. Demo: the seed store.
+// Every OfferStatus (committed / in_transit / delivered) is post-commit,
+// so any offer by the viewer on the owner's need counts.
+export async function hasCommittedToOwner(viewerId: string, ownerId: string): Promise<boolean> {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase
+      .from('needs')
+      .select('id, offers(offered_by)')
+      .eq('posted_by', ownerId);
+    if (error) throw new Error(error.message);
+    return ((data ?? []) as { offers?: { offered_by: string }[] }[]).some((n) =>
+      (n.offers ?? []).some((o) => o.offered_by === viewerId),
+    );
+  }
+  const ownerNeedIds = new Set(
+    loadDemoNeeds()
+      .filter((n) => n.posted_by === ownerId)
+      .map((n) => n.id),
+  );
+  return loadDemoOffers().some((o) => o.offered_by === viewerId && ownerNeedIds.has(o.need_id));
 }
 
 export interface ProfilePatch {
@@ -743,7 +813,14 @@ export function computeStats(areas: Area[], needs: Need[], offers: Offer[]): Imp
   const needsMatched = needs.filter(
     (n) => n.status === 'committed' || n.status === 'in_transit',
   ).length;
-  const needsDelivered = needs.filter((n) => n.status === 'delivered').length;
+  // Delivered: fully delivered, or delivered and then closed by an admin
+  // after the community verified it (BUG-V24). Same rule as the
+  // public_stats RPC in supabase/rpc.sql — keep the two in sync, so the
+  // Landing page (RPC), the Dashboard and the Impact page can never
+  // disagree on this number.
+  const needsDelivered = needs.filter(
+    (n) => n.status === 'delivered' || (n.status === 'closed' && n.verified === true),
+  ).length;
   const activeNgos = new Set(offers.map((o) => o.org_name)).size;
   return {
     areasAffected: areas.length,

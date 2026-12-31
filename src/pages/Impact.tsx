@@ -34,6 +34,7 @@ interface PartnerRow {
   offerCount: number;
   needCount: number;
   districts: string[];
+  deliveredOffers: number;
   committed: { unit: string; qty: number }[];
   inTransit: { unit: string; qty: number }[];
   delivered: { unit: string; qty: number }[];
@@ -100,9 +101,16 @@ export default function Impact() {
   const verifiedCount = useMemo(() => needs.filter((n) => n.verified).length, [needs]);
 
   // One row per delivered need: what arrived, where, and from whom.
+  // Only FULLY delivered needs are listed — status 'delivered', or
+  // closed after the community verified it — the same definition as the
+  // headline "Needs delivered" above and the Dashboard, so the list
+  // count always equals the headline. A need with a partial delivery
+  // still in progress (one offer delivered, another still committed)
+  // appears on the board, not here.
   const deliveredRows = useMemo(() => {
     const rows: { need: Need; qty: number; orgs: string[] }[] = [];
     for (const n of needs) {
+      if (n.status !== 'delivered' && !(n.status === 'closed' && n.verified === true)) continue;
       const deliveredQty = (n.offers ?? [])
         .filter((o) => o.status === 'delivered')
         .reduce((sum, o) => sum + o.quantity, 0);
@@ -138,24 +146,30 @@ export default function Impact() {
         offerCount: orgOffers.length,
         needCount: needIds.length,
         districts,
+        deliveredOffers: orgOffers.filter((o) => o.status === 'delivered').length,
         committed: qtyByUnit(orgOffers.filter((o) => o.status === 'committed'), needsById),
         inTransit: qtyByUnit(orgOffers.filter((o) => o.status === 'in_transit'), needsById),
         delivered: qtyByUnit(orgOffers.filter((o) => o.status === 'delivered'), needsById),
       });
     }
-    // Most delivered first, then most offers — the biggest contributors
-    // read first.
+    // Most delivered offers first, then most offers — the biggest
+    // contributors read first. Sorted by OFFER COUNT, never by summed
+    // quantities: 300 sets + 5,000 tablets is not "5,300" of anything.
     return rows.sort(
       (a, b) =>
-        b.delivered.reduce((s, q) => s + q.qty, 0) - a.delivered.reduce((s, q) => s + q.qty, 0) ||
+        b.deliveredOffers - a.deliveredOffers ||
         b.offerCount - a.offerCount ||
         a.org.localeCompare(b.org),
     );
   }, [offers, needsById, areas]);
 
   // Per-district coverage, same definition as AreaDetail and Admin
-  // (areaCoverage): a need counts as covered when it is committed,
-  // in transit or delivered — or closed + verified.
+  // (areaCoverage) for the coverage % — but the matched / delivered /
+  // open counts use the HEADLINE definitions (computeStats), so the
+  // district rows sum exactly to the headline: matched counts committed
+  // and in-transit needs only, delivered counts delivered or closed +
+  // verified needs. areaCoverage's "matched" includes delivered needs,
+  // which is why the list sum used to exceed the headline matched.
   const districtRows = useMemo(
     () =>
       areas.map((a) => {
@@ -164,6 +178,7 @@ export default function Impact() {
         return {
           area: a,
           ...c,
+          matched: areaNeeds.filter((n) => n.status === 'committed' || n.status === 'in_transit').length,
           open: areaNeeds.filter((n) => n.status === 'open').length,
           delivered: areaNeeds.filter(
             (n) => n.status === 'delivered' || (n.status === 'closed' && n.verified === true),
@@ -327,7 +342,7 @@ export default function Impact() {
                     </p>
                     <p className="text-sm text-stone-700">
                       <span className="font-bold text-emerald-700">{row.pct}% covered</span>
-                      {' '}({row.matched} of {row.total} needs matched · {row.open} open · {row.delivered} delivered)
+                      {' '}({row.matched} matched · {row.delivered} delivered · {row.open} open of {row.total} needs)
                     </p>
                   </div>
                   <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-stone-100">
@@ -382,7 +397,11 @@ export default function Impact() {
             relief (committed, in transit or delivered — or closed after the community
             verified delivery). “Families in fully covered areas” counts only areas where
             every posted need is matched. Needs still open are not counted as covered,
-            even when part of their quantity is already committed.
+            even when part of their quantity is already committed. Matched counts
+            committed and in-transit needs only; delivered needs are counted separately,
+            so Open + Matched + Delivered never double-counts a need — the district
+            rows and the delivered list use the same definitions as the headline, so
+            their sums agree with it. Quantities are never added across units.
           </p>
         </>
       )}

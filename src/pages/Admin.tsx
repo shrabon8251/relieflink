@@ -77,7 +77,15 @@ export default function Admin() {
   const [fcUpazila, setFcUpazila] = useState('Sadar');
   const [fcCategory, setFcCategory] = useState<NeedCategory>('food');
   const [fcItem, setFcItem] = useState('');
-  const [fcQuantity, setFcQuantity] = useState(100);
+  // The quantity is a STRING, not a number — the same Number() rewrite
+  // the commit and post-a-need inputs had: Number(e.target.value)
+  // silently turns "-1" into 1 and "1e3" into 1000. Digits only
+  // (^[0-9]+$), at least 1; anything else shows an inline error and
+  // blocks submit, and typed text is never rewritten.
+  const [fcQuantity, setFcQuantity] = useState('100');
+  const fcQtyDigits = /^[0-9]+$/.test(fcQuantity);
+  const fcParsedQty = fcQtyDigits ? parseInt(fcQuantity, 10) : NaN;
+  const fcQtyValid = fcQtyDigits && Number.isInteger(fcParsedQty) && fcParsedQty >= 1;
   const [fcUnit, setFcUnit] = useState('packets');
   const [fcBasis, setFcBasis] = useState('');
   const [fcBusy, setFcBusy] = useState(false);
@@ -334,7 +342,7 @@ export default function Admin() {
       setFcMessage('Say how this was predicted — a forecast need cannot be created without a stated basis.');
       return;
     }
-    if (!fcItem.trim() || fcQuantity < 1) {
+    if (!fcItem.trim() || !fcQtyValid) {
       setFcMessage('Give the forecast need a name and a quantity of at least 1.');
       return;
     }
@@ -365,7 +373,7 @@ export default function Admin() {
           area_id: area.id,
           category: fcCategory,
           item: fcItem.trim(),
-          quantity: fcQuantity,
+          quantity: fcParsedQty,
           unit: fcUnit.trim() || 'packets',
           urgency: 'high',
           is_predicted: true,
@@ -511,7 +519,12 @@ export default function Admin() {
           </label>
           <label className="block">
             <span className="text-xs font-semibold text-stone-600">Quantity</span>
-            <input type="number" min={1} value={fcQuantity} onChange={(e) => setFcQuantity(Number(e.target.value))} className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm" required />
+            <input type="text" inputMode="numeric" autoComplete="off" value={fcQuantity} onChange={(e) => setFcQuantity(e.target.value)} className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm" required />
+            {!fcQtyValid && (
+              <span className="mt-1 block text-xs text-red-700">
+                Enter a whole number of at least 1, using digits only — no minus sign, decimals or letters.
+              </span>
+            )}
           </label>
           <label className="block">
             <span className="text-xs font-semibold text-stone-600">Unit</span>
@@ -532,7 +545,7 @@ export default function Admin() {
         {fcMessage && <p className="text-sm text-stone-700">{fcMessage}</p>}
         <button
           type="submit"
-          disabled={fcBusy}
+          disabled={fcBusy || !fcQtyValid}
           className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
         >
           {fcBusy ? 'Creating…' : 'Create forecast need'}

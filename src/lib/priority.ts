@@ -45,8 +45,14 @@ export function topPriorities(needs: Need[], areas: Area[], count = 3): RankedNe
 }
 
 // How much of a need is already covered by committed offers.
+// A disputed offer is relief that never arrived — it must NOT count
+// as covered. Before this, a need whose only delivery was disputed
+// still showed 0 still needed ("fully covered") and could never be
+// topped up, even though nothing arrived.
 export function remainingQty(need: Need): number {
-  const committed = (need.offers ?? []).reduce((sum, o) => sum + o.quantity, 0);
+  const committed = (need.offers ?? [])
+    .filter((o) => !o.dispute_reason)
+    .reduce((sum, o) => sum + o.quantity, 0);
   return Math.max(0, need.quantity - committed);
 }
 
