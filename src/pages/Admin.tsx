@@ -90,9 +90,20 @@ export default function Admin() {
       // delivered count (the header counts raw status), even though the
       // card still shows a "Delivered" pill. Ask first and spell that
       // out. Still a safeguard, not a block: closing stays allowed.
+      // BUG 38: same gap for a fully-covered committed need — remaining
+      // is 0 and no offer is delivered yet, so none of the three checks
+      // above fires and Close used to run silently. An in-transit need
+      // with remaining 0 has the same shape (all units on their way),
+      // so it gets the dialog too. Gated on remaining === 0, not just
+      // the status: the seed Blankets row is 'committed' with 1,500
+      // still needed (V06 anomaly), and calling that "fully covered"
+      // would be wrong — it already gets the dialog from remaining > 0.
+      const fullyCovered =
+        remaining === 0 &&
+        (need.status === 'committed' || need.status === 'in_transit');
       if (
         needOffers.length > 0 &&
-        (remaining > 0 || (deliveredQty > 0 && !need.verified) || need.status === 'delivered')
+        (remaining > 0 || (deliveredQty > 0 && !need.verified) || need.status === 'delivered' || fullyCovered)
       ) {
         const reasons: string[] = [];
         if (remaining > 0) {
@@ -106,11 +117,16 @@ export default function Admin() {
         if (need.status === 'delivered') {
           reasons.push('closing hides this delivered need from the Delivered filter and the delivered count');
         }
+        if (fullyCovered) {
+          reasons.push('fully covered — closing hides it from the board');
+        }
         const ok = window.confirm(
           `Close "${need.item}"? ${reasons.join('; ')}. ${
             need.status === 'delivered'
               ? 'The delivery record and verification stay, but the need leaves the Delivered filter and the delivered count. You can reopen it later.'
-              : 'Closing hides the remaining demand from the board. You can reopen it later.'
+              : fullyCovered
+                ? 'The offers stay, but the need leaves the board. You can reopen it later.'
+                : 'Closing hides the remaining demand from the board. You can reopen it later.'
           }`,
         );
         if (!ok) return;
