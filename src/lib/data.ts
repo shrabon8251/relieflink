@@ -489,6 +489,60 @@ export async function clearDispute(offerId: string, profile: Profile): Promise<v
   saveDemoOffers(offers);
 }
 
+// Admin delete (migrate-v11, bug 44): an admin deletes a wrong need
+// (with all its offers) or a single wrong offer. Live, the RPCs check
+// is_admin() server-side; demo mode checks the role here instead.
+export async function deleteNeed(needId: string, profile: Profile): Promise<void> {
+  if (isSupabaseConfigured && supabase) {
+    const { error } = await supabase.rpc('delete_need', { p_need_id: needId });
+    if (error) throw new Error(error.message);
+    return;
+  }
+  if (profile.role !== 'admin') {
+    throw new Error('Only an admin can delete a need.');
+  }
+  saveDemoOffers(loadDemoOffers().filter((o) => o.need_id !== needId));
+  saveDemoNeeds(loadDemoNeeds().filter((n) => n.id !== needId));
+  // Volunteer joins pointing at the deleted need would dangle (demo
+  // joins live in their own store) — drop them with the need.
+  try {
+    const raw = localStorage.getItem('rl_demo_need_volunteers');
+    if (raw) {
+      const joins = (JSON.parse(raw) as { need_id: string }[]).filter(
+        (j) => j.need_id !== needId,
+      );
+      localStorage.setItem('rl_demo_need_volunteers', JSON.stringify(joins));
+    }
+  } catch {
+    // A dangling join is harmless — the page joins volunteers by need id.
+  }
+}
+
+export async function deleteOffer(offerId: string, profile: Profile): Promise<void> {
+  if (isSupabaseConfigured && supabase) {
+    const { error } = await supabase.rpc('delete_offer', { p_offer_id: offerId });
+    if (error) throw new Error(error.message);
+    return;
+  }
+  if (profile.role !== 'admin') {
+    throw new Error('Only an admin can delete an offer.');
+  }
+  const offers = loadDemoOffers();
+  const offer = offers.find((o) => o.id === offerId);
+  if (!offer) throw new Error('Offer not found');
+  const remaining = offers.filter((o) => o.id !== offerId);
+  saveDemoOffers(remaining);
+  // Recompute the need's status from the offers that remain — the same
+  // rule Admin Reopen uses. Deleting the only offer on a committed need
+  // puts it back to Open, never a stale status.
+  const needs = loadDemoNeeds().map((n) =>
+    n.id === offer.need_id
+      ? { ...n, status: recomputeNeedStatus(n, remaining.filter((o) => o.need_id === n.id)) }
+      : n,
+  );
+  saveDemoNeeds(needs);
+}
+
 // Read one profile for the public profile view (/profile/:id). Live,
 // the "read profiles" policy lets any logged-in user read any row.
 // Demo mode reads the seed demo accounts (plus the current session

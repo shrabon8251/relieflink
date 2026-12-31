@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
-import { fetchAreas, fetchNeeds, fetchAllOffers, computeStats, updateNeedStatus, recomputeNeedStatus, clearDispute, postNeed, createArea } from '../lib/data';
+import { fetchAreas, fetchNeeds, fetchAllOffers, computeStats, updateNeedStatus, recomputeNeedStatus, clearDispute, deleteNeed, deleteOffer, postNeed, createArea, getDemoProfile } from '../lib/data';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { DEMO_PROFILES } from '../lib/demoData';
 import { DISTRICTS } from '../lib/districts';
 import { areaCoverage } from '../lib/priority';
-import type { Area, Need, NeedCategory, NeedStatus, Offer } from '../lib/types';
+import type { Area, Need, NeedCategory, NeedStatus, Offer, Profile, Role } from '../lib/types';
 import { CATEGORY_LABELS, DISASTER_LABELS, STATUS_LABELS } from '../lib/types';
 import bdDistricts from '../data/bd-districts.json';
 
@@ -61,6 +63,11 @@ export default function Admin() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [adminStatus, setAdminStatus] = useState<'all' | NeedStatus>('all');
   const [search, setSearch] = useState('');
+  // Admin Users list (read-only): every profile, with a role filter.
+  // No phone or email in the table — the profile page shows those to
+  // logged-in users, so each row links there instead.
+  const [users, setUsers] = useState<Profile[]>([]);
+  const [userRole, setUserRole] = useState<'all' | Role>('all');
 
   // FairShare Anticipatory Mode (migrate-v10): an admin-only form that
   // creates a need BEFORE a disaster arrives, so NGOs can pre-commit.
@@ -78,10 +85,29 @@ export default function Admin() {
 
   const load = useCallback(async () => {
     try {
-      const [a, n, o] = await Promise.all([fetchAreas(), fetchNeeds(), fetchAllOffers()]);
+      const [a, n, o, u] = await Promise.all([
+        fetchAreas(),
+        fetchNeeds(),
+        fetchAllOffers(),
+        // The "read profiles" RLS policy lets any logged-in user read
+        // every profile row, so no migration is needed for this list.
+        // Demo mode has no database — use the seed profiles, overlaid
+        // with any edits kept in the demo-profiles store.
+        isSupabaseConfigured && supabase
+          ? supabase
+              .from('profiles')
+              .select('*')
+              .order('created_at')
+              .then(({ data, error }) => {
+                if (error) throw error;
+                return (data ?? []) as Profile[];
+              })
+          : Promise.resolve(DEMO_PROFILES.map((p) => getDemoProfile(p.id) ?? p)),
+      ]);
       setAreas(a);
       setNeeds(n);
       setOffers(o);
+      setUsers(u);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load the admin board.');
     } finally {
@@ -143,6 +169,13 @@ export default function Admin() {
           (n.area?.upazila ?? '').toLowerCase().includes(q)),
     );
   }, [needs, adminStatus, search]);
+
+  // Users list, filtered by role. Read-only — no edits, role changes
+  // or deletes here.
+  const filteredUsers = useMemo(
+    () => (userRole === 'all' ? users : users.filter((u) => u.role === userRole)),
+    [users, userRole],
+  );
 
   const handleClose = async (need: Need) => {
     // Closing a need that still has unmet demand, or delivered-but-unverified
@@ -243,6 +276,45 @@ export default function Admin() {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not clear the dispute.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  // Admin delete (migrate-v11, bug 44): a wrong need goes with all its
+  // offers, a wrong offer goes alone. Both ask first — deletion cannot
+  // be undone. The offer delete recomputes the need's status from its
+  // remaining offers (same helper as Reopen), so load() below returns
+  // the correct status: deleting the only offer on a committed need
+  // puts it back to Open, never a stale status.
+  const handleDeleteNeed = async (need: Need) => {
+    if (!profile) return;
+    const count = (need.offers ?? []).length;
+    const ok = window.confirm(
+      `Delete "${need.item}" and its ${count} offer${count === 1 ? '' : 's'}? This cannot be undone.`,
+    );
+    if (!ok) return;
+    setBusyId(need.id);
+    try {
+      await deleteNeed(need.id, profile);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete the need.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDeleteOffer = async (offer: Offer) => {
+    if (!profile) return;
+    const ok = window.confirm('Delete this offer? This cannot be undone.');
+    if (!ok) return;
+    setBusyId(offer.id);
+    try {
+      await deleteOffer(offer.id, profile);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete the offer.');
     } finally {
       setBusyId(null);
     }
@@ -509,13 +581,22 @@ export default function Admin() {
                 {STATUS_LABELS[n.status]} · {(n.offers ?? []).length} offer(s)
               </p>
             </div>
-            <button
-              onClick={() => handleClose(n)}
-              disabled={busyId === n.id}
-              className="rounded-lg border border-stone-300 px-3.5 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
-            >
-              {n.status === 'closed' ? 'Reopen need' : 'Close need'}
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                onClick={() => handleClose(n)}
+                disabled={busyId === n.id}
+                className="rounded-lg border border-stone-300 px-3.5 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
+              >
+                {n.status === 'closed' ? 'Reopen need' : 'Close need'}
+              </button>
+              <button
+                onClick={() => handleDeleteNeed(n)}
+                disabled={busyId === n.id}
+                className="rounded-lg border border-red-300 px-3.5 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+              >
+                Delete
+              </button>
+            </div>
           </div>
         ))}
         {filteredNeeds.length === 0 && (
@@ -563,20 +644,96 @@ export default function Admin() {
                   </span>
                 )}
               </p>
-              {o.dispute_reason && (
+              <div className="flex flex-wrap gap-2">
+                {o.dispute_reason && (
+                  <button
+                    onClick={() => handleClearDispute(o)}
+                    disabled={busyId === o.id}
+                    className="rounded-lg border border-red-300 px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                  >
+                    Clear dispute
+                  </button>
+                )}
                 <button
-                  onClick={() => handleClearDispute(o)}
+                  onClick={() => handleDeleteOffer(o)}
                   disabled={busyId === o.id}
                   className="rounded-lg border border-red-300 px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
                 >
-                  Clear dispute
+                  Delete
                 </button>
-              )}
+              </div>
             </div>
           );
         })}
         {offers.length === 0 && (
           <p className="text-sm text-stone-500">No offers yet.</p>
+        )}
+      </div>
+
+      <h2 className="mt-8 text-xl font-bold text-stone-900">Users</h2>
+      <p className="mt-1 text-sm text-stone-600">
+        Everyone on the platform, by role. Read-only — contact details live on each profile page, not here.
+      </p>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <label className="block">
+          <span className="sr-only">Role</span>
+          <select
+            value={userRole}
+            onChange={(e) => setUserRole(e.target.value as 'all' | Role)}
+            className="rounded-lg border border-stone-300 px-3 py-2 text-sm"
+          >
+            <option value="all">All roles</option>
+            <option value="community">Community</option>
+            <option value="ngo">NGO</option>
+            <option value="donor">Donor</option>
+            <option value="admin">Admin</option>
+          </select>
+        </label>
+        <p className="text-sm text-stone-600">
+          {filteredUsers.length === users.length
+            ? `${users.length} users shown`
+            : `${filteredUsers.length} of ${users.length} users shown`}
+        </p>
+      </div>
+      <div className="mt-3 overflow-x-auto rounded-xl border border-stone-200 bg-white shadow-sm">
+        <table className="w-full text-left text-sm">
+          <thead className="border-b border-stone-200 bg-stone-50 text-xs uppercase tracking-wide text-stone-500">
+            <tr>
+              <th className="px-4 py-3">Name</th>
+              <th className="px-4 py-3">Role</th>
+              <th className="px-4 py-3">District</th>
+              <th className="px-4 py-3">Profile</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filteredUsers.map((u) => (
+              <tr key={u.id} className="border-b border-stone-100 last:border-0">
+                <td className="px-4 py-3">
+                  <span className="font-semibold text-stone-900">{u.org_name ?? u.name}</span>
+                  {u.org_name && u.org_name !== u.name && (
+                    <span className="block text-xs text-stone-500">{u.name}</span>
+                  )}
+                </td>
+                <td className="px-4 py-3">
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold capitalize text-emerald-800">
+                    {u.role}
+                  </span>
+                </td>
+                <td className="px-4 py-3 text-stone-600">{u.district ?? '—'}</td>
+                <td className="px-4 py-3">
+                  <Link
+                    to={`/profile/${u.id}`}
+                    className="font-semibold text-emerald-700 hover:underline"
+                  >
+                    View profile
+                  </Link>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {filteredUsers.length === 0 && (
+          <p className="p-6 text-center text-sm text-stone-500">No users match this filter.</p>
         )}
       </div>
     </div>
