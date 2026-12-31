@@ -153,13 +153,16 @@ export default function Profile() {
     setError(null);
     setSaved(false);
     try {
-      await updateProfile(profile.id, {
+      const updated = await updateProfile(profile.id, {
         name: name.trim(),
         org_name: orgName.trim() || null,
         phone: phone.trim() || null,
         district: district || null,
         about: about.trim() || null,
       });
+      // The saved phone comes back normalized (plain 11 digits) — keep
+      // the field in sync with what is stored.
+      setPhone(updated.phone ?? '');
       await refreshProfile();
       setSaved(true);
     } catch (err) {
@@ -216,7 +219,9 @@ export default function Profile() {
       )}
       {saved && (
         <p className="mt-4 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
-          Saved — you can now post needs and commit relief.
+          {phone.trim()
+            ? 'Saved — you can now post needs and commit relief.'
+            : 'Saved — add a contact number before posting a need or committing relief.'}
         </p>
       )}
 
@@ -299,6 +304,7 @@ export default function Profile() {
           />
           <span className="mt-1 block text-xs text-stone-500">
             Required before posting a need or committing relief — other NGOs and communities use it to reach you.
+            Bangladeshi mobile number, 11 digits starting with 01 (e.g. 01712-345678).
           </span>
         </label>
         <label className="block">
